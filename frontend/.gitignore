@@ -5,3 +5,7 @@ out/
 .env
 .env.local
 *.tsbuildinfo
+
+# design-check screenshots and Chrome profile (local only)
+.taste-skill/
+.env*.local

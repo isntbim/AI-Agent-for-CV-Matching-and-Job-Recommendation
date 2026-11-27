@@ -1,353 +1,253 @@
-import React, { useRef } from 'react';
+import React from 'react';
 import Head from 'next/head';
 import Link from 'next/link';
-import { ArrowRightIcon } from '@heroicons/react/24/outline';
 import Header from '../components/Header';
 import Hero from '../components/Hero';
-import Features from '../components/Features';
 import Footer from '../components/Footer';
-import { gsap, MOTION_QUERIES, useGSAP } from '../utils/gsap';
 
-const RUBRIC_ROWS = [
+// The seven V3.1 rule checks and their points (configs/scorer; 100 in total).
+const WEIGHTS = [
+  { axis: 'Skills', weight: 30 },
+  { axis: 'Job title', weight: 20 },
+  { axis: 'Experience', weight: 15 },
+  { axis: 'Education', weight: 10 },
+  { axis: 'Industry', weight: 10 },
+  { axis: 'Location', weight: 8 },
+  { axis: 'Salary', weight: 7 },
+];
+
+// A second real run (saved run 17, job jd_096): checked dimensions, the CV lines quoted as evidence, skills found and not found.
+const EXAMPLE_SCORES = [
+  { axis: 'Skills', score: 24 },
+  { axis: 'Job title', score: 100 },
+  { axis: 'Experience', score: 100 },
+  { axis: 'Education', score: 100 },
+  { axis: 'Industry', score: 100 },
+];
+const NOT_CHECKED = ['location', 'salary'];
+const EVIDENCE = [
+  { axis: 'Job title', quote: 'Senior Accountant' },
+  { axis: 'Experience', quote: 'June 2011 to Current' },
+  { axis: 'Education', quote: 'Bachelor of Business Administration' },
+];
+const FOUND = ['tax accounting', 'Excel'];
+const NOT_FOUND = ['IFRS certification', 'general accountant', 'Word', 'inventory aging', 'inventory control'];
+
+const STEPS = [
   {
-    axis: 'Skills',
-    weight: 30,
-    rule: 'Normalized skill and taxonomy overlap against job tags',
-    fallback: 'Scored from CV skills',
+    title: 'It reads your CV',
+    body: 'A language model fine-tuned for CVs pulls out your roles, skills, degree and dates, with the line each skill was found in.',
   },
   {
-    axis: 'Title',
-    weight: 20,
-    rule: 'Role family and seniority match with latest CV titles',
-    fallback: 'Neutral 50 if omitted',
+    title: 'It shortlists 20 jobs',
+    body: 'A search by meaning and by keyword narrows the 361 postings to the 20 closest to your CV. A job you paste skips this step.',
   },
   {
-    axis: 'Experience',
-    weight: 15,
-    rule: 'Cumulative months of tenure up to the cutoff date',
-    fallback: 'Neutral 50 if omitted',
-  },
-  {
-    axis: 'Education',
-    weight: 10,
-    rule: 'Highest degree level matched against stated floor',
-    fallback: 'Neutral 50 if omitted',
-  },
-  {
-    axis: 'Industry',
-    weight: 10,
-    rule: 'Domain overlap between employers and job sector',
-    fallback: 'Neutral 50 if omitted',
-  },
-  {
-    axis: 'Location',
-    weight: 8,
-    rule: 'City or remote compatibility with office address',
-    fallback: 'Neutral 50 if omitted',
-  },
-  {
-    axis: 'Salary',
-    weight: 7,
-    rule: 'Range compatibility when both sides disclose pay',
-    fallback: 'Neutral 75 if undisclosed',
+    title: 'It scores each job',
+    body: 'Seven checks add up to 100 points. A ranking model combines them with how close your CV and the posting read, and sorts the jobs by fit.',
   },
 ];
 
-const HomePage: React.FC = () => {
-  const rubricRef = useRef<HTMLElement | null>(null);
-  const cachedSpeedRef = useRef<HTMLSpanElement | null>(null);
-  const weightNumRefs = useRef<Array<HTMLSpanElement | null>>([]);
+const LIMITS = [
+  {
+    title: 'A ranking, not a hiring decision',
+    body: 'Use it to choose where to apply and what to add to your CV. No employer sees your results.',
+  },
+  {
+    title: 'Public job postings',
+    body: 'The 361 postings were collected from the public pages of CareerViet and ITviec. Matchly is not affiliated with either site.',
+  },
+  {
+    title: 'What it cannot check',
+    body: 'When a posting leaves out salary, degree or location, that check is marked as not scored instead of guessed.',
+  },
+  {
+    title: 'How long it takes',
+    body: 'Reading a new CV takes 20 to 60 seconds. The same CV again takes about 17 seconds, mostly to write the explanations.',
+  },
+];
 
-  useGSAP(
-    () => {
-      if (!rubricRef.current) return;
-      const mm = gsap.matchMedia();
+const HomePage: React.FC = () => (
+  <>
+    <Head>
+      <title>Matchly: find the jobs your CV fits</title>
+      <meta
+        name="description"
+        content="Upload your CV and Matchly ranks 361 job postings collected from CareerViet and ITviec, or scores it against a job you paste, quoting the CV lines behind every score."
+      />
+    </Head>
 
-      mm.add(
-        MOTION_QUERIES,
-        (context) => {
-          if (!context.conditions?.canAnimate) return;
+    <div className="min-h-screen flex flex-col bg-ground text-body">
+      <Header />
 
-          const snapInt = gsap.utils.snap(1);
+      <main id="main-content" className="flex-1">
+        <Hero />
 
-          const rubricTl = gsap.timeline({
-            defaults: { ease: 'power3.out' },
-            scrollTrigger: {
-              trigger: '[data-rubric-grid]',
-              start: 'top 86%',
-              once: true,
-            },
-          });
-
-          rubricTl
-            .from('[data-rubric-card]', {
-              y: 16,
-              opacity: 0.85,
-              immediateRender: false,
-              duration: 0.5,
-              stagger: 0.085,
-              clearProps: 'transform,opacity',
-            })
-            .from(
-              '[data-rubric-bar]',
-              {
-                scaleX: 0,
-                immediateRender: false,
-                transformOrigin: 'left center',
-                duration: 0.62,
-                stagger: 0.055,
-                ease: 'power2.out',
-                clearProps: 'transform',
-              },
-              '-=0.3'
-            );
-
-          if (cachedSpeedRef.current) {
-            const speedObj = { val: 0 };
-            rubricTl.to(
-              speedObj,
-              {
-                val: 17,
-                duration: 0.75,
-                ease: 'power2.out',
-                onUpdate: () => {
-                  if (cachedSpeedRef.current) {
-                    cachedSpeedRef.current.textContent =
-                      speedObj.val.toFixed(0);
-                  }
-                },
-              },
-              0.18
-            );
-          }
-
-          RUBRIC_ROWS.forEach((row, idx) => {
-            const el = weightNumRefs.current[idx];
-            if (!el) return;
-            const state = { val: 0 };
-            rubricTl.to(
-              state,
-              {
-                val: row.weight,
-                duration: 0.72,
-                ease: 'power2.out',
-                onUpdate: () => {
-                  if (weightNumRefs.current[idx]) {
-                    weightNumRefs.current[idx]!.textContent = String(
-                      snapInt(state.val)
-                    );
-                  }
-                },
-              },
-              0.2 + idx * 0.05
-            );
-          });
-
-          return () => {
-            if (cachedSpeedRef.current) {
-              cachedSpeedRef.current.textContent = '17';
-            }
-            RUBRIC_ROWS.forEach((row, idx) => {
-              if (weightNumRefs.current[idx]) {
-                weightNumRefs.current[idx]!.textContent = String(row.weight);
-              }
-            });
-          };
-        },
-        rubricRef
-      );
-
-      return () => mm.revert();
-    },
-    { scope: rubricRef }
-  );
-
-  return (
-    <>
-      <Head>
-        <title>Matchly: CV-to-job matching</title>
-        <meta
-          name="description"
-          content="Match a PDF, DOCX, or TXT resume against 361 job postings crawled from CareerViet and ITviec, or a pasted job description, with about 14 GB of GPU memory using fine-tuned Qwen2.5-7B extraction, seven weighted rules, and hybrid Qwen3-Embedding-4B ranking."
-        />
-      </Head>
-
-      <div className="min-h-screen flex flex-col bg-ground text-body">
-        <Header />
-
-        <main id="main-content" className="flex-1">
-          <Hero />
-
-          <Features />
-
-          {/* Section 3: Deterministic V3.1 Rubric & Runtime Contract (shares 5/7 split line with Hero) */}
-          <section
-            ref={rubricRef}
-            id="rubric"
-            aria-labelledby="rubric-heading"
-            className="py-16 sm:py-24 border-t border-hairline"
-          >
-            <div className="wrap space-y-10 sm:space-y-12">
-              <div className="max-w-3xl">
-                <h2
-                  id="rubric-heading"
-                  data-rubric-heading
-                  className="text-[28px] sm:text-[36px] leading-[1.14] text-ink"
-                >
-                  100-point scoring rubric
-                </h2>
-              </div>
-
-              <div
-                data-rubric-grid
-                className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
-              >
-                {/* Left Column (span 5, aligned with Hero split): Runtime Spec + Visual + CTA */}
-                <div className="lg:col-span-5 space-y-6 min-w-0">
-                  <div
-                    data-rubric-card
-                    className="bento-card p-6 sm:p-8 space-y-5"
-                  >
-                    <h3 className="text-[20px] leading-snug text-ink">
-                      Resume input & latency spec
-                    </h3>
-
-                    <dl className="space-y-3 text-[15px]">
-                      <div className="pb-2.5 border-b border-hairline flex items-baseline justify-between gap-4">
-                        <dt className="text-muted">Accepted files</dt>
-                        <dd className="font-mono text-[14px] text-ink text-right">
-                          .pdf, .docx, .txt ≤ 5&nbsp;MB
-                        </dd>
-                      </div>
-                      <div className="pb-2.5 border-b border-hairline flex items-baseline justify-between gap-4">
-                        <dt className="text-muted">Minimum text</dt>
-                        <dd className="font-mono text-[14px] text-ink text-right">
-                          200&nbsp;chars
-                        </dd>
-                      </div>
-                      <div className="pb-2.5 border-b border-hairline flex items-baseline justify-between gap-4">
-                        <dt className="text-muted">First CV run</dt>
-                        <dd className="font-mono text-[14px] text-ink text-right">
-                          20–60&nbsp;s
-                        </dd>
-                      </div>
-                      <div className="flex items-baseline justify-between gap-4">
-                        <dt className="text-muted">Cached CV</dt>
-                        <dd className="font-mono text-[14px] text-good text-right tabular-nums">
-                          ~<span ref={cachedSpeedRef}>17</span>&nbsp;s
-                        </dd>
-                      </div>
-                    </dl>
-
-                    <div
-                      data-visual="cutoff-calibration"
-                      className="bento-panel bento-panel--teal p-4"
-                    >
-                      <div className="ui-frag p-3.5 space-y-2 font-mono text-[13px]">
-                        <div className="flex justify-between gap-2">
-                          <span className="text-muted">V3.1 rule bands</span>
-                          <span className="text-ink">43 · 58 / 100</span>
-                        </div>
-                        <div className="flex justify-between gap-2">
-                          <span className="text-muted">hybrid_qwen_v1 fit</span>
-                          <span className="text-ink">32.0 · 86.2 / 100</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row gap-3 pt-1">
-                      <Link
-                        href="/analyze"
-                        className="btn-primary w-full sm:w-auto"
-                      >
-                        <span>Upload a CV</span>
-                        <ArrowRightIcon
-                          className="w-4 h-4 m-arrow"
-                          aria-hidden="true"
-                        />
-                      </Link>
-                      <Link
-                        href="/help"
-                        className="btn-secondary w-full sm:w-auto"
-                      >
-                        <span>Open usage guide</span>
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Right Column (span 7, aligned with Hero split): 7-Rule Specification Table + Animated Weight Bars */}
-                <div
-                  data-rubric-card
-                  className="bento-card lg:col-span-7 p-6 sm:p-8 space-y-5 overflow-hidden min-w-0"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-[20px] leading-snug text-ink">
-                      Seven V3.1 rule weights
-                    </h3>
-                    <span className="font-mono text-[13px] text-accent-text font-medium">
-                      30 + 20 + 15 + 10 + 10 + 8 + 7 = 100
-                    </span>
-                  </div>
-
-                  <div className="divide-y divide-hairline border-t border-b border-hairline">
-                    {RUBRIC_ROWS.map((row, idx) => (
-                      <div key={row.axis} className="py-3.5 space-y-2">
-                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-baseline text-[15px]">
-                          <div className="sm:col-span-3 flex items-center justify-between sm:justify-start gap-2">
-                            <span className="font-medium text-ink">
-                              {row.axis}
-                            </span>
-                            <span className="font-mono text-[12px] px-2 py-0.5 rounded bg-accent-soft border border-accent-line text-accent-text tabular-nums">
-                              <span
-                                ref={(el) => {
-                                  weightNumRefs.current[idx] = el;
-                                }}
-                              >
-                                {row.weight}
-                              </span>
-                              &nbsp;pt
-                            </span>
-                          </div>
-                          <p className="sm:col-span-6 text-body leading-relaxed">
-                            {row.rule}
-                          </p>
-                          <p className="sm:col-span-3 font-mono text-[12px] text-muted sm:text-right">
-                            {row.fallback}
-                          </p>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-surface overflow-hidden">
-                          <div
-                            data-rubric-bar
-                            className="h-full rounded-full bar-brand origin-left"
-                            style={{ width: `${(row.weight / 30) * 100}%` }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5 text-[13px] font-mono">
-                    <span className="px-2.5 py-1 rounded bg-good-bg text-good border border-good-line">
-                      Fit ≥ 86.2 Good Fit
-                    </span>
-                    <span className="px-2.5 py-1 rounded bg-pot-bg text-pot border border-pot-line">
-                      32.0–86.1 Potential Fit
-                    </span>
-                    <span className="px-2.5 py-1 rounded bg-bad-bg text-bad border border-bad-line">
-                      &lt; 32.0 No Fit
-                    </span>
-                  </div>
-                </div>
-              </div>
+        <section
+          id="evidence"
+          aria-labelledby="evidence-heading"
+          className="min-h-[100svh] flex flex-col justify-center py-20 sm:py-28 border-t border-hairline bg-card"
+        >
+          <div className="wrap grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-start">
+            <div className="lg:col-span-5 space-y-5 max-w-[520px]">
+              <h2 id="evidence-heading" className="text-[30px] sm:text-[40px] leading-[1.1]">
+                Every score comes with its evidence
+              </h2>
+              <p className="text-[17px] leading-[1.65]">
+                Each job in your results shows its fit out of 100, a verdict, the
+                lines of your CV each check was based on, and the skills the job
+                asks for that your CV does not show.
+              </p>
+              <p className="text-[17px] leading-[1.65]">
+                A short explanation, in the language of your CV, is written from
+                the scores and checked against them before you see it.
+              </p>
             </div>
-          </section>
-        </main>
 
-        <Footer />
-      </div>
-    </>
-  );
-};
+            <article
+              aria-label="Example result for one job"
+              className="lg:col-span-7 bg-ground border border-hairline rounded-[14px] p-6 sm:p-8 space-y-6"
+            >
+              <header className="flex items-start justify-between gap-6">
+                <div className="min-w-0">
+                  <h3 className="text-[21px] leading-snug">Kế toán tổng hợp (Senior General Accountant)</h3>
+                  <p className="text-[14px] text-muted mt-1">Potential fit</p>
+                </div>
+                <p className="text-[40px] font-semibold text-ink leading-none tabular-nums shrink-0">
+                  86<span className="text-[16px] text-muted font-medium">/100</span>
+                </p>
+              </header>
+
+              <dl className="space-y-2.5">
+                {EXAMPLE_SCORES.map((s) => (
+                  <div key={s.axis} className="grid grid-cols-[100px_1fr_36px] items-center gap-4 text-[14px]">
+                    <dt className="text-ink font-medium">{s.axis}</dt>
+                    <dd className="h-1.5 rounded-full bg-surface overflow-hidden">
+                      <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${s.score}%` }} />
+                    </dd>
+                    <dd className="text-right tabular-nums text-ink">{s.score}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="text-[14px] text-muted">
+                Not scored, because the posting does not say: {NOT_CHECKED.join(' and ')}.
+              </p>
+
+              <ul className="space-y-2 border-t border-hairline pt-5">
+                {EVIDENCE.map((e) => (
+                  <li key={e.axis} className="grid grid-cols-[100px_1fr] gap-4 items-baseline">
+                    <span className="text-[14px] text-muted">{e.axis}</span>
+                    <span className="doc-text text-[17px]">
+                      <span className="hl">{e.quote}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="border-t border-hairline pt-5 space-y-1.5 text-[15px] leading-[1.6]">
+                <p>
+                  <span className="text-ink font-medium">Found in your CV:</span> {FOUND.join(', ')}
+                </p>
+                <p>
+                  <span className="text-ink font-medium">Not found:</span>{' '}
+                  {NOT_FOUND.map((s, i) => (
+                    <React.Fragment key={s}>
+                      <span className="underline decoration-[var(--bad)] decoration-dashed underline-offset-[3px]">{s}</span>
+                      {i < NOT_FOUND.length - 1 ? ', ' : ''}
+                    </React.Fragment>
+                  ))}
+                </p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section
+          id="scoring"
+          aria-labelledby="scoring-heading"
+          className="min-h-[100svh] flex flex-col justify-center py-20 sm:py-28 border-t border-hairline"
+        >
+          <div className="wrap space-y-12">
+            <div className="max-w-[640px] space-y-4">
+              <h2 id="scoring-heading" className="text-[30px] sm:text-[40px] leading-[1.1]">
+                How Matchly scores a job
+              </h2>
+              <p className="text-[17px] leading-[1.65]">
+                Three steps, each one you can inspect in the results.
+              </p>
+            </div>
+
+            <ol className="grid grid-cols-1 md:grid-cols-3 gap-10 md:gap-8">
+              {STEPS.map((step, i) => (
+                <li key={step.title} className="border-t-2 border-ink pt-5 space-y-3">
+                  <p className="text-[14px] text-muted">Step {i + 1}</p>
+                  <h3 className="text-[21px] leading-snug">{step.title}</h3>
+                  <p className="text-[16px] leading-[1.65]">{step.body}</p>
+                </li>
+              ))}
+            </ol>
+
+            <div className="space-y-4">
+              <h3 className="text-[18px]">The seven checks, out of 100 points</h3>
+              <div className="flex h-12 rounded-[8px] overflow-hidden" role="img" aria-label={WEIGHTS.map((w) => `${w.axis} ${w.weight}`).join(', ')}>
+                {WEIGHTS.map((w, i) => (
+                  <div
+                    key={w.axis}
+                    className="h-full flex items-center justify-start pl-3 text-[13px] font-semibold text-white tabular-nums border-r border-[var(--card)] last:border-r-0"
+                    style={{ width: `${w.weight}%`, backgroundColor: `color-mix(in srgb, var(--accent) ${100 - i * 11}%, var(--ink))` }}
+                  >
+                    {w.weight}
+                  </div>
+                ))}
+              </div>
+              <div className="hidden md:flex text-[13px]" aria-hidden="true">
+                {WEIGHTS.map((w) => (
+                  <span key={w.axis} className="pl-3 text-ink font-medium truncate" style={{ width: `${w.weight}%` }}>
+                    {w.axis}
+                  </span>
+                ))}
+              </div>
+              <ul className="flex md:hidden flex-wrap gap-x-6 gap-y-2 text-[14px]">
+                {WEIGHTS.map((w) => (
+                  <li key={w.axis}>
+                    <span className="text-ink font-medium">{w.axis}</span>{' '}
+                    <span className="text-muted tabular-nums">{w.weight}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section
+          id="limits"
+          aria-labelledby="limits-heading"
+          className="py-20 sm:py-28 border-t border-hairline bg-card"
+        >
+          <div className="wrap grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10">
+            <div className="lg:col-span-4 space-y-6">
+              <h2 id="limits-heading" className="text-[30px] sm:text-[40px] leading-[1.1]">
+                What to keep in mind
+              </h2>
+              <Link href="/help" className="text-link text-[16px]">
+                Read the usage guide
+              </Link>
+            </div>
+            <dl className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-8">
+              {LIMITS.map((item) => (
+                <div key={item.title} className="border-t border-hairline pt-5 space-y-2">
+                  <dt className="text-[18px] font-semibold text-ink">{item.title}</dt>
+                  <dd className="text-[16px] leading-[1.65]">{item.body}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
+      </main>
+
+      <Footer />
+    </div>
+  </>
+);
 
 export default HomePage;

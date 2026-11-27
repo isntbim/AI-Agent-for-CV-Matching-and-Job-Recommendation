@@ -164,29 +164,19 @@ const FileUpload: React.FC<FileUploadProps> = ({
               ) : (
                 <>
                   <p className="text-[15px] font-medium text-ink">
-                    Drop a CV file here or{' '}
+                    Drop your CV here or{' '}
                     <span className="underline underline-offset-4 text-accent-text">
-                      browse from disk
+                      choose a file
                     </span>
                   </p>
                   <p className="text-[13px] text-muted">
-                    Accepts .pdf, .docx, and .txt up to 5 MB (200+ characters).
+                    PDF, Word (.docx) or text, up to 5 MB.
                   </p>
                 </>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-[12px] font-mono text-muted">
-              <span className="px-2 py-0.5 rounded bg-card border border-hairline text-ink">
-                .pdf
-              </span>
-              <span className="px-2 py-0.5 rounded bg-card border border-hairline text-ink">
-                .docx
-              </span>
-              <span className="px-2 py-0.5 rounded bg-card border border-hairline text-ink">
-                .txt
-              </span>
-            </div>
+
           </div>
         </div>
       ) : (

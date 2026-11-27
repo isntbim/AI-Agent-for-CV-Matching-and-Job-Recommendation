@@ -13,11 +13,11 @@ export default function Document() {
       <Head>
         <meta name="page-type" content="software" />
         <meta name="site-kind" content="software" />
-        <meta name="theme-color" content="#f4f7fc" />
+        <meta name="theme-color" content="#f6f7f9" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
         <link
-          href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Manrope:wght@400;500;600&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Manrope:wght@700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap"
           rel="stylesheet"
         />
         <link rel="icon" href="/favicon.ico" sizes="48x48" />

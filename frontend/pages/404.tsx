@@ -68,7 +68,7 @@ const Custom404: React.FC = () => {
 
               <div className="flex flex-col sm:flex-row gap-3 pt-1">
                 <Link href="/analyze" className="btn-primary w-full sm:w-auto">
-                  <span>Upload a CV</span>
+                  <span>Upload your CV</span>
                   <ArrowRightIcon
                     className="w-4 h-4 m-arrow"
                     aria-hidden="true"

@@ -237,12 +237,7 @@ const AboutPage: React.FC = () => {
           {/* Intro Header */}
           <section className="pb-14 sm:pb-20">
             <div className="wrap space-y-5">
-              <p
-                data-about-hero
-                className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-accent-soft border border-accent-line font-mono text-[13px] text-accent-text"
-              >
-                Capstone FA26AI45 · Local inference specification
-              </p>
+              
               <h1
                 data-about-hero
                 className="text-[34px] sm:text-[46px] lg:text-[52px] leading-[1.08] text-ink max-w-4xl"
@@ -266,7 +261,7 @@ const AboutPage: React.FC = () => {
                 className="pt-1 flex flex-col sm:flex-row gap-3"
               >
                 <Link href="/analyze" className="btn-primary w-full sm:w-auto">
-                  <span>Upload a CV</span>
+                  <span>Upload your CV</span>
                   <ArrowRightIcon
                     className="w-4 h-4 m-arrow"
                     aria-hidden="true"

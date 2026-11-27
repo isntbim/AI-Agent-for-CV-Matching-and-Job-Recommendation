@@ -1,6 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // gzip made `next start` hold the /api/match/stream events until the end (no live steps or token count)
+  compress: false,
   swcMinify: true,
   transpilePackages: ['gsap', '@gsap/react'],
   // a new CV's match takes 17-53 s and can wait behind another in the queue: keep the /api proxy open

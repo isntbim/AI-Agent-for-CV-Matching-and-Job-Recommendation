@@ -155,18 +155,32 @@ const Header: React.FC = () => {
 
   useEffect(() => {
     let mounted = true;
-    getHealth()
-      .then((data) => {
-        if (!mounted) return;
-        setHealthData(data);
-        setHealthState(data.status === 'ok' ? 'ok' : 'degraded');
-      })
-      .catch(() => {
-        if (!mounted) return;
-        setHealthState('offline');
-      });
+    let matchDown = false; // a 503 from a real match outranks a green health ping until a match succeeds
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      getHealth()
+        .then((data) => {
+          if (!mounted) return;
+          setHealthData(data);
+          setHealthState(matchDown || data.status !== 'ok' ? 'degraded' : 'ok');
+        })
+        .catch(() => {
+          if (mounted) setHealthState('offline');
+        })
+        .finally(() => {
+          if (mounted) timer = setTimeout(check, 30000); // one slow first ping through the tunnel no longer sticks
+        });
+    };
+    const onService = (e: Event) => {
+      matchDown = (e as CustomEvent<'up' | 'down'>).detail === 'down';
+      setHealthState(matchDown ? 'degraded' : 'ok');
+    };
+    window.addEventListener('matchly:service', onService);
+    check();
     return () => {
       mounted = false;
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('matchly:service', onService);
     };
   }, []);
 
@@ -217,7 +231,7 @@ const Header: React.FC = () => {
       return (
         <div
           role="status"
-          title="Matching unavailable while Ollama is stopped; saved runs remain available."
+          title="The last match failed on the server (model not available). Saved runs still open; try again in a minute."
           className="inline-flex items-center gap-2 px-2.5 py-1 rounded-ctrl border border-pot-line bg-pot-bg text-[13px] font-mono text-pot"
         >
           <span className="w-2 h-2 rounded-full bg-pot" />
@@ -253,7 +267,7 @@ const Header: React.FC = () => {
           className="inline-flex items-center gap-2.5 min-h-[44px] rounded-ctrl pr-1 text-ink no-underline min-w-0"
         >
           <BentoLogoMark className="w-7 h-7 shrink-0" />
-          <span className="text-[18px] sm:text-[20px] font-medium tracking-[-0.03em] text-ink truncate">
+          <span className="text-[18px] sm:text-[20px] font-logo font-bold tracking-[-0.012em] text-ink truncate">
             Matchly
           </span>
         </Link>
@@ -308,7 +322,7 @@ const Header: React.FC = () => {
 
           <div className="hidden sm:block">
             <Link href="/analyze" className="btn-primary text-[15px] px-4">
-              <span>Upload a CV</span>
+              <span>Upload your CV</span>
               <ArrowRightIcon className="w-4 h-4 m-arrow" aria-hidden="true" />
             </Link>
           </div>
@@ -345,7 +359,7 @@ const Header: React.FC = () => {
                 className="inline-flex items-center gap-2.5 min-h-[44px] rounded-ctrl pr-1 text-ink no-underline min-w-0"
               >
                 <BentoLogoMark className="w-7 h-7 shrink-0" />
-                <span className="text-[18px] sm:text-[20px] font-medium tracking-[-0.03em] text-ink truncate">
+                <span className="text-[18px] sm:text-[20px] font-logo font-bold tracking-[-0.012em] text-ink truncate">
                   Matchly
                 </span>
               </Link>
@@ -411,7 +425,7 @@ const Header: React.FC = () => {
                 onClick={() => closeMenu(false)}
                 className="btn-primary w-full"
               >
-                <span>Upload a CV</span>
+                <span>Upload your CV</span>
                 <ArrowRightIcon
                   className="w-4 h-4 m-arrow"
                   aria-hidden="true"

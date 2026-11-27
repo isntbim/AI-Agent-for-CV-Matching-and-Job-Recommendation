@@ -9,16 +9,12 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Manrope"', 'system-ui', '-apple-system', 'sans-serif'],
-        display: ['"Manrope"', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: [
-          '"JetBrains Mono"',
-          'ui-monospace',
-          'SFMono-Regular',
-          'Menlo',
-          'Consolas',
-          'monospace',
-        ],
+        sans: ['"Be Vietnam Pro"', 'system-ui', '-apple-system', 'sans-serif'],
+        display: ['"Be Vietnam Pro"', 'system-ui', '-apple-system', 'sans-serif'],
+        // former monospace data labels now use the interface face with tabular figures (see globals.css)
+        mono: ['"Be Vietnam Pro"', 'system-ui', '-apple-system', 'sans-serif'],
+        serif: ['"Source Serif 4"', 'Georgia', 'serif'],
+        logo: ['"Manrope"', 'system-ui', 'sans-serif'],
       },
       colors: {
         ground: 'var(--bg)',

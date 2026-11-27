@@ -361,7 +361,7 @@ const AnalyzePage: React.FC = () => {
   return (
     <>
       <Head>
-        <title>Upload a CV — Matchly</title>
+        <title>Upload your CV: Matchly</title>
         <meta
           name="description"
           content="Upload a PDF, DOCX, or TXT CV or paste resume text to rank the top job matches, or score it against a pasted job description, with 7-dimension rule scores and verbatim quotes."
@@ -381,12 +381,11 @@ const AnalyzePage: React.FC = () => {
             <header data-analyze-head className="space-y-2 max-w-3xl">
               <h1 className="text-[30px] sm:text-[38px] leading-[1.1] text-ink">
                 Match a CV against{' '}
-                <span className="text-gradient">361 job postings</span>
+                361 job postings
               </h1>
               <p className="text-[16px] text-body leading-relaxed">
-                Upload a resume file or paste plain text. First-time extraction
-                streams live from Qwen2.5-7B in 20–60&nbsp;s; a cached CV skips extraction
-                and takes about 17&nbsp;s, mostly writing the match explanations.
+                Upload your CV or paste its text. Reading a new CV takes 20 to 60
+                seconds; a CV you have matched before takes about 17 seconds.
               </p>
             </header>
 
@@ -416,9 +415,9 @@ const AnalyzePage: React.FC = () => {
                   >
                     {/* Segmented Input Mode Switch */}
                     <div className="space-y-2">
-                      <span className="block text-[14px] font-medium text-ink">
-                        Resume source
-                      </span>
+                      <h2 className="text-[17px] font-semibold text-ink">
+                        Your CV
+                      </h2>
                       <div
                         role="group"
                         aria-label="Resume input method"
@@ -501,19 +500,17 @@ const AnalyzePage: React.FC = () => {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2
                           id="specific-jd-heading"
-                          className="text-[17px] font-medium text-ink"
+                          className="text-[17px] font-semibold text-ink"
                         >
                           Match against a specific job
                         </h2>
                         <span
                           ref={jdModeBadgeRef}
-                          className={`px-2 py-0.5 rounded font-mono text-[12px] border ${
-                            isSpecificJobReady
-                              ? 'bg-accent-soft border-accent-line text-accent-text font-medium'
-                              : 'bg-ground border-hairline text-muted'
+                          className={`text-[13px] ${
+                            isSpecificJobReady ? 'text-accent-text font-semibold' : 'text-muted'
                           }`}
                         >
-                          {isSpecificJobReady ? '1 job · active' : 'Optional'}
+                          {isSpecificJobReady ? 'Added' : 'Optional'}
                         </span>
                       </div>
                       <p className="text-[13.5px] text-muted leading-relaxed">
@@ -684,7 +681,7 @@ const AnalyzePage: React.FC = () => {
                   <div className="flex items-center justify-between gap-2">
                     <h2
                       id="recent-runs-heading"
-                      className="text-[17px] font-medium text-ink"
+                      className="text-[17px] font-semibold text-ink"
                     >
                       Recent runs
                     </h2>
@@ -695,11 +692,10 @@ const AnalyzePage: React.FC = () => {
 
                   {history.length === 0 ? (
                     <p className="text-[14px] text-muted leading-relaxed">
-                      Completed runs are stored locally in SQLite and appear
-                      here for one-click reload.
+                      Your matches are saved here so you can reopen them.
                     </p>
                   ) : (
-                    <ul className="space-y-2">
+                    <ul className="divide-y divide-[var(--line)] -mx-2">
                       {history.map((run) => {
                         const lead = run.top?.[0];
                         const isPastedRun = lead?.jd === 'pasted';
@@ -710,58 +706,29 @@ const AnalyzePage: React.FC = () => {
                               type="button"
                               disabled={isLoading || isLoadingHistoryRun}
                               onClick={() => handleSelectHistoryRun(run.run_id)}
-                              className={`w-full text-left rounded-panel border p-3.5 min-h-[56px] transition-colors disabled:opacity-55 ${
-                                isSelected
-                                  ? 'bg-accent-soft border-accent-line'
-                                  : 'bg-ground border-hairline hover:border-hairline-strong hover:bg-surface'
+                              className={`w-full text-left rounded-[8px] px-2 py-3 min-h-[56px] transition-colors disabled:opacity-55 ${
+                                isSelected ? 'bg-accent-soft' : 'hover:bg-surface'
                               }`}
                             >
-                              <div className="flex items-baseline justify-between gap-2">
-                                <span className="text-[14px] font-medium text-ink truncate">
+                              <div className="flex items-baseline justify-between gap-3">
+                                <span className="text-[15px] font-medium text-ink truncate">
                                   {lead?.title ||
-                                    (isPastedRun
-                                      ? 'Your pasted job'
-                                      : lead?.jd) ||
+                                    (isPastedRun ? 'Your pasted job' : lead?.jd) ||
                                     'Saved match run'}
                                 </span>
-                                <span className="font-mono text-[12px] text-muted shrink-0 tabular-nums">
-                                  #{run.run_id}
-                                </span>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[12px] font-mono text-muted tabular-nums">
-                                {isPastedRun && (
-                                  <>
-                                    <span className="text-accent-text">
-                                      Your pasted job
-                                    </span>
-                                    <span aria-hidden="true">·</span>
-                                  </>
-                                )}
-                                {lead?.grade && (
-                                  <span className="text-ink">{lead.grade}</span>
-                                )}
                                 {typeof lead?.fit === 'number' && (
-                                  <span>{Math.round(lead.fit)}/100</span>
+                                  <span className="text-[15px] font-semibold text-ink shrink-0 tabular-nums">
+                                    {Math.round(lead.fit)}
+                                  </span>
                                 )}
-                                <span aria-hidden="true">·</span>
-                                <span>{run.seconds.toFixed(1)}&nbsp;s</span>
-                                {run.feedback > 0 ? (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span className="text-good">
-                                      {run.feedback} feedback
-                                    </span>
-                                  </>
-                                ) : (
-                                  run.created && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span>
-                                        {formatRunTimestamp(run.created)}
-                                      </span>
-                                    </>
-                                  )
-                                )}
+                              </div>
+                              <div className="flex items-baseline justify-between gap-3 mt-0.5 text-[13px] text-muted tabular-nums">
+                                <span className="truncate">
+                                  {isPastedRun ? 'Pasted job, ' : ''}
+                                  {lead?.grade ? lead.grade.replace(' Fit', ' fit') : 'Saved run'}
+                                  {run.feedback > 0 ? `, ${run.feedback} feedback` : ''}
+                                </span>
+                                {run.created && <span className="shrink-0">{formatRunTimestamp(run.created)}</span>}
                               </div>
                             </button>
                           </li>
@@ -967,88 +934,31 @@ const AnalyzePage: React.FC = () => {
                 {!isLoading && !results && (
                   <div
                     data-analyze-panel
-                    className="bento-card bento-card--highlight p-6 sm:p-8 space-y-6"
+                    className="bento-card p-6 sm:p-8 space-y-6"
                   >
-                    <div className="space-y-2 max-w-2xl">
-                      <p className="font-mono text-[13px] text-accent-text">
-                        361 postings · hybrid_qwen_v1
-                      </p>
+                    <div className="space-y-3 max-w-2xl">
                       <h2 className="text-[24px] sm:text-[28px] leading-[1.18] text-ink">
-                        Ready to score a resume
+                        Your results will appear here
                       </h2>
                       <p className="text-[16px] text-body leading-relaxed">
-                        Attach a resume file or paste plain text on the left, or
-                        reopen any saved run from Recent runs. Each match card
-                        reports its fit score, seven rule axes, skill gaps, and
-                        verbatim quotes.
+                        Upload your CV or paste its text on the left. You can also
+                        reopen an earlier match from Recent runs.
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div
-                        data-idle-tile
-                        className="rounded-panel bg-ground border border-hairline p-4 space-y-1.5"
-                      >
-                        <p className="font-mono text-[12px] text-accent-text">
-                          01
-                        </p>
-                        <h3 className="text-[16px] font-medium text-ink">
-                          Quote-verified extraction
-                        </h3>
-                        <p className="text-[14px] text-muted leading-relaxed">
-                          Qwen2.5-7B parses work history, skills, and degrees;
-                          LangGraph repair rejects paraphrased quotes.
-                        </p>
-                      </div>
-
-                      <div
-                        data-idle-tile
-                        className="rounded-panel bg-ground border border-hairline p-4 space-y-1.5"
-                      >
-                        <p className="font-mono text-[12px] text-accent-text">
-                          02
-                        </p>
-                        <h3 className="text-[16px] font-medium text-ink">
-                          Top-20 hybrid retrieval
-                        </h3>
-                        <p className="text-[14px] text-muted leading-relaxed">
-                          Multilingual BGE-M3 embeddings fuse with BM25 lexical
-                          matching across 361 jobs.
-                        </p>
-                      </div>
-
-                      <div
-                        data-idle-tile
-                        className="rounded-panel bg-ground border border-hairline p-4 space-y-1.5"
-                      >
-                        <p className="font-mono text-[12px] text-accent-text">
-                          03
-                        </p>
-                        <h3 className="text-[16px] font-medium text-ink">
-                          Seven rule weights
-                        </h3>
-                        <p className="text-[14px] text-muted leading-relaxed">
-                          Skills 30 · Title 20 · Experience 15 · Education 10 ·
-                          Industry 10 · Location 8 · Salary 7.
-                        </p>
-                      </div>
-
-                      <div
-                        data-idle-tile
-                        className="rounded-panel bg-ground border border-hairline p-4 space-y-1.5"
-                      >
-                        <p className="font-mono text-[12px] text-accent-text">
-                          04
-                        </p>
-                        <h3 className="text-[16px] font-medium text-ink">
-                          Human feedback loop
-                        </h3>
-                        <p className="text-[14px] text-muted leading-relaxed">
-                          Record thumbs votes or override fit grades on any
-                          returned posting; saved to local SQLite.
-                        </p>
-                      </div>
-                    </div>
+                    <ul className="border-t border-hairline divide-y divide-[var(--line)]">
+                      {[
+                        ['Fit and verdict', 'Each job gets a fit out of 100 and a verdict: good fit, potential fit or no fit.'],
+                        ['Evidence from your CV', 'The lines of your CV each check is based on, quoted word for word.'],
+                        ['What is missing', 'Skills the job asks for that your CV does not show, and checks the posting gives no information for.'],
+                        ['Your verdict', 'Mark a result as useful or not, or give your own verdict; it is saved with the run.'],
+                      ].map(([title, body]) => (
+                        <li key={title} data-idle-tile className="py-4 grid grid-cols-1 sm:grid-cols-[200px_1fr] gap-1 sm:gap-6">
+                          <h3 className="text-[16px] font-semibold text-ink">{title}</h3>
+                          <p className="text-[15px] text-body leading-relaxed">{body}</p>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 )}
               </div>

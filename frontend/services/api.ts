@@ -229,6 +229,13 @@ function extractErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+/** Tells the header whether matching works right now (GET /api/health only pings Ollama, not a model load). */
+export function reportMatchService(state: 'up' | 'down'): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('matchly:service', { detail: state }));
+  }
+}
+
 export async function getHealth(): Promise<HealthResponse> {
   try {
     const response = await api.get<HealthResponse>('/api/health', {
@@ -281,6 +288,7 @@ export async function matchCvStream(
               )
               .join('; ')
           : `The server returned status ${response.status}.`;
+    if (response.status === 503) reportMatchService('down');
     throw new Error(detail);
   }
 
@@ -325,7 +333,9 @@ export async function matchCvStream(
         callbacks.onStep?.(payload);
       } else if (kind === 'result') {
         finalResult = payload as MatchResponse;
+        reportMatchService('up');
       } else if (kind === 'error') {
+        if (payload?.status === 503) reportMatchService('down');
         throw new Error(
           payload?.detail || 'The matching pipeline reported an error.'
         );

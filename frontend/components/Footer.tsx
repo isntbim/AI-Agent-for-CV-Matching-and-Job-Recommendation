@@ -18,17 +18,16 @@ const Footer: React.FC<FooterProps> = ({ hideClosingCta = false }) => {
           <div className="bento-card bento-card--highlight p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="max-w-2xl space-y-2">
               <h2 className="text-[28px] sm:text-[36px] leading-[1.14] text-ink">
-                Rank your CV against 361 job postings, or paste your own.
+                See which jobs your CV fits.
               </h2>
               <p className="text-[16px] text-body">
-                Run a PDF, DOCX, or TXT resume through three models in about
-                14&nbsp;GB of GPU memory and
-                inspect every dimension score and verbatim quote.
+                Upload a PDF, Word or text CV, or paste it. Every score shows the
+                lines it is based on.
               </p>
             </div>
             <div className="shrink-0">
               <Link href="/analyze" className="btn-primary w-full sm:w-auto">
-                <span>Upload a CV</span>
+                <span>Upload your CV</span>
                 <ArrowRightIcon
                   className="w-4 h-4 m-arrow"
                   aria-hidden="true"
@@ -46,14 +45,13 @@ const Footer: React.FC<FooterProps> = ({ hideClosingCta = false }) => {
               className="inline-flex items-center gap-2.5 min-h-[44px] text-ink no-underline"
             >
               <BentoLogoMark className="w-7 h-7" />
-              <span className="text-[20px] font-medium tracking-[-0.03em] text-ink">
+              <span className="text-[20px] font-logo font-bold tracking-[-0.012em] text-ink">
                 Matchly
               </span>
             </Link>
             <p className="text-[16px] text-muted max-w-[52ch] leading-relaxed">
-              CV-to-job matching over 361 public job postings crawled from CareerViet and ITviec:
-              QLoRA Qwen2.5-7B extraction, hybrid BGE-M3 and BM25 retrieval,
-              seven weighted V3.1 rules, and Qwen3-Embedding-4B ranking.
+              Ranks 361 public job postings for your CV, or scores it against a
+              job you paste, and shows the lines of your CV behind every score.
             </p>
           </div>
 
@@ -73,7 +71,7 @@ const Footer: React.FC<FooterProps> = ({ hideClosingCta = false }) => {
                   href="/analyze"
                   className="inline-flex items-center min-h-[44px] text-body hover:text-ink underline-offset-4 hover:underline"
                 >
-                  Upload a CV
+                  Upload your CV
                 </Link>
               </li>
               <li>

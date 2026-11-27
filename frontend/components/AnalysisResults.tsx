@@ -116,73 +116,6 @@ function getGradeMeta(grade: FitGrade) {
   }
 }
 
-interface FitScoreRingProps {
-  fit: number;
-}
-
-const FitScoreRing: React.FC<FitScoreRingProps> = ({ fit }) => {
-  const clamped = Math.max(0, Math.min(100, fit));
-  const rounded = Math.round(clamped);
-  const radius = 26;
-  const circumference = 2 * Math.PI * radius;
-  const offset = circumference - (clamped / 100) * circumference;
-  const rawId = useId();
-  const gradId = `fit-ring-${rawId.replace(/:/g, '')}`;
-
-  return (
-    <div
-      className="relative w-16 h-16 flex items-center justify-center shrink-0"
-      aria-label={`Overall fit score ${clamped.toFixed(1)} out of 100`}
-    >
-      <svg
-        className="w-16 h-16 -rotate-90"
-        viewBox="0 0 64 64"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="var(--ring-stop-1)" />
-            <stop offset="50%" stopColor="var(--ring-stop-2)" />
-            <stop offset="100%" stopColor="var(--ring-stop-3)" />
-          </linearGradient>
-        </defs>
-        <circle
-          cx="32"
-          cy="32"
-          r={radius}
-          fill="none"
-          stroke="var(--line-strong)"
-          strokeWidth="5"
-        />
-        <circle
-          data-fit-ring-arc
-          data-circumference={circumference}
-          data-target-offset={offset}
-          cx="32"
-          cy="32"
-          r={radius}
-          fill="none"
-          stroke={`url(#${gradId})`}
-          strokeWidth="5"
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center font-mono tabular-nums">
-        <span
-          data-fit-number
-          data-target-fit={rounded}
-          className="text-[14px] font-medium text-ink leading-none"
-        >
-          {rounded}
-        </span>
-        <span className="text-[10px] text-muted leading-none mt-0.5">/100</span>
-      </div>
-    </div>
-  );
-};
-
 interface RadarChartProps {
   scores: Record<ScoreDimension, number>;
   unscored: Set<ScoreDimension>;
@@ -380,7 +313,7 @@ const JobMatchCard: React.FC<JobMatchCardProps> = ({
   }, [initialFeedback, runId, match.jd]);
 
   const unscored = parseUnscoredDimensions(match.explanation || []);
-  const { badgeClass, Icon: GradeIcon } = getGradeMeta(match.grade);
+  const { Icon: GradeIcon } = getGradeMeta(match.grade);
 
   const explanationBullets =
     match.explanation && match.explanation.length > 1
@@ -449,382 +382,220 @@ const JobMatchCard: React.FC<JobMatchCardProps> = ({
   const selectId = `verdict-${runId ?? 'live'}-${match.jd}-${rank}`;
   const isPastedJob = match.jd === 'pasted';
 
+  const verdictText = match.grade.replace(' Fit', ' fit');
+  const verdictTone =
+    match.grade === 'Good Fit' ? 'text-good' : match.grade === 'Potential Fit' ? 'text-pot' : 'text-bad';
+  const verdictBar =
+    match.grade === 'Good Fit' ? 'bg-[var(--good)]' : match.grade === 'Potential Fit' ? 'bg-[var(--pot)]' : 'bg-[var(--bad)]';
+  const quietBtn =
+    'inline-flex items-center gap-2 min-h-[44px] px-1 text-[14px] font-medium text-ink hover:text-accent-text transition-colors';
+  const voteBtn = (active: boolean, tone: 'good' | 'bad') =>
+    `inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-[10px] border text-[14px] font-medium transition-colors disabled:opacity-50 ${
+      active
+        ? tone === 'good'
+          ? 'bg-good-bg text-good border-good-line'
+          : 'bg-bad-bg text-bad border-bad-line'
+        : 'text-ink border-hairline-strong hover:border-ink'
+    }`;
+  const fitRounded = Math.round(Math.max(0, Math.min(100, match.fit)));
+
   return (
-    <article
-      data-result-card
-      className={`bento-card ${
-        rank === 1 ? 'bento-card--highlight' : ''
-      } p-5 sm:p-6 space-y-5`}
-    >
-      {/* Card Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-5 border-b border-hairline">
-        <div className="flex items-start gap-3.5 min-w-0">
-          <span
-            className={`inline-flex items-center justify-center min-w-[40px] h-[34px] px-2.5 rounded-ctrl border font-mono text-[13px] font-medium tabular-nums shrink-0 mt-0.5 ${
-              rank === 1
-                ? 'bg-accent-soft border-accent-line text-accent-text'
-                : 'bg-ground border-hairline-strong text-ink'
-            }`}
-          >
-            #{rank}
-          </span>
-          <div className="min-w-0 space-y-1.5">
-            <h3 className="text-[19px] sm:text-[21px] leading-[1.25] font-medium text-ink [overflow-wrap:anywhere] break-words">
-              {match.title ||
-                (isPastedJob ? 'Your pasted job' : 'Untitled job posting')}
-            </h3>
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] font-mono text-muted tabular-nums">
-              <span
-                className={`px-2 py-0.5 rounded border ${
-                  isPastedJob
-                    ? 'bg-accent-soft border-accent-line text-accent-text'
-                    : 'bg-ground border-hairline text-ink'
-                }`}
-              >
-                {isPastedJob ? 'Your pasted job' : match.jd}
-              </span>
-              {!isPastedJob && (
-                <>
-                  <span>Retrieval #{match.retrieval_rank}</span>
-                  <span aria-hidden="true">·</span>
-                </>
-              )}
-              <span title="7-dimension V3.1 rule score; shown for breakdown and does not set the 0–100 fit score">
-                Rule {match.rule_score.toFixed(1)}/100
-              </span>
+    <article data-result-card className="bento-card p-6 sm:p-8 space-y-7">
+      <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-5 sm:gap-6">
+        <div className="min-w-0 space-y-2">
+          <h3 className="text-[21px] sm:text-[24px] leading-[1.22] font-semibold text-ink [overflow-wrap:anywhere] break-words">
+            <span className="text-muted font-medium tabular-nums mr-2.5">{rank}</span>
+            {match.title || (isPastedJob ? 'Your pasted job' : 'Untitled job posting')}
+          </h3>
+          <p className={`text-[15px] font-semibold ${verdictTone}`}>
+            <GradeIcon className="w-4 h-4 inline -mt-0.5 mr-1.5" aria-hidden="true" />
+            {verdictText}
+          </p>
+          <p className="text-[13px] text-muted tabular-nums">
+            {isPastedJob ? 'Your pasted job.' : `Job ${match.jd}, position ${match.retrieval_rank} in the search.`}
+          </p>
+        </div>
+        {/* two numbers, same weight: the match score ranks the jobs and sets the verdict; the requirements score is the
+            7-check rule score (how much of the job's checklist the CV shows) */}
+        <div className="grid grid-cols-2 gap-6 shrink-0 sm:text-right">
+          <div aria-label={`Match score ${match.fit.toFixed(1)} out of 100`}>
+            <p className="text-[13px] font-medium text-muted mb-1.5" title="From the ranking model: sets the order of the jobs and the verdict">
+              Match score
+            </p>
+            <p className="text-[36px] sm:text-[42px] leading-none font-semibold text-ink tabular-nums">
+              <span data-fit-number data-target-fit={fitRounded}>{fitRounded}</span>
+              <span className="text-[15px] text-muted font-medium">/100</span>
+            </p>
+            <div className="mt-3 w-[104px] h-1.5 rounded-full bg-surface overflow-hidden sm:ml-auto">
+              <div data-score-bar className={`h-full rounded-full origin-left ${verdictBar}`} style={{ width: `${fitRounded}%` }} />
+            </div>
+          </div>
+          <div aria-label={`Requirements score ${match.rule_score.toFixed(1)} out of 100`}>
+            <p className="text-[13px] font-medium text-muted mb-1.5" title="The seven rule checks below (skills, title, experience, education, industry, location, salary), weighted">
+              Requirements score
+            </p>
+            <p className="text-[36px] sm:text-[42px] leading-none font-semibold text-ink tabular-nums">
+              {Math.round(match.rule_score)}
+              <span className="text-[15px] text-muted font-medium">/100</span>
+            </p>
+            <div className="mt-3 w-[104px] h-1.5 rounded-full bg-surface overflow-hidden sm:ml-auto">
+              <div data-score-bar className="h-full rounded-full bar-brand origin-left" style={{ width: `${Math.max(0, Math.min(100, match.rule_score))}%` }} />
             </div>
           </div>
         </div>
+      </header>
 
-        <div className="flex items-center justify-between sm:justify-end gap-3.5 shrink-0">
-          <span
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-ctrl text-[13px] font-medium border ${badgeClass}`}
-          >
-            <GradeIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{match.grade}</span>
-          </span>
-          <FitScoreRing fit={match.fit} />
-        </div>
-      </div>
-
-      {/* Bento 2-Column Interior */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* Left: Explanation + Skills */}
-        <div className="xl:col-span-7 space-y-5 min-w-0">
+      <div className="space-y-7">
+        <div className="space-y-6 min-w-0 max-w-[76ch]">
           {(match.summary || explanationBullets.length > 0) && (
-            <div className="space-y-2.5">
-              <h4 className="text-[14px] font-medium text-ink">
-                Why this job matched
-              </h4>
+            <section className="space-y-3">
+              <h4 className="text-[15px] font-semibold text-ink">Why this job matched</h4>
               {match.summary && (
-                <div className="space-y-1">
-                  <p className="text-[15px] text-body leading-relaxed [overflow-wrap:anywhere] break-words">
-                    {match.summary}
-                  </p>
-                  <p className="text-[12px] text-muted">
+                <>
+                  <p className="text-[16px] leading-[1.7] text-ink [overflow-wrap:anywhere] break-words">{match.summary}</p>
+                  <p className="text-[12.5px] text-muted">
                     {match.summary_source === 'o5'
                       ? 'Written by the explanation model and checked against the scores.'
                       : 'Standard summary: the text from the explanation model did not pass the fact check.'}
                   </p>
-                </div>
+                </>
               )}
-              <ul className="space-y-2 text-[15px] text-body leading-relaxed">
+              <ul className="space-y-1.5 text-[14px] text-body leading-relaxed">
                 {explanationBullets.map((line, idx) => {
                   const isNotScoredLine = line.startsWith('Not scored');
                   return (
-                    <li
-                      key={idx}
-                      className={`flex items-start gap-2.5 ${
-                        isNotScoredLine ? 'text-[13px] text-muted' : ''
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`mt-2 w-1.5 h-1.5 rounded-full shrink-0 ${
-                          isNotScoredLine ? 'bg-muted' : 'bg-accent'
-                        }`}
-                      />
-                      <span className="[overflow-wrap:anywhere] break-words">
-                        {line}
-                      </span>
+                    <li key={idx} className={`flex items-start gap-2.5 ${isNotScoredLine ? 'text-[13px] text-muted' : ''}`}>
+                      <span aria-hidden="true" className="mt-[11px] w-2.5 h-px bg-current shrink-0 opacity-60" />
+                      <span className="[overflow-wrap:anywhere] break-words">{line}</span>
                     </li>
                   );
                 })}
               </ul>
-            </div>
+            </section>
           )}
 
-          {/* Skill Alignment Bento Split */}
-          <div className="space-y-2.5">
-            <h4 className="text-[14px] font-medium text-ink">
-              Skill alignment
-            </h4>
+          <section className="space-y-2 border-t border-hairline pt-5">
+            <h4 className="text-[15px] font-semibold text-ink">Skills</h4>
             {!hasAnySkills ? (
-              <p className="text-[14px] text-muted">
-                No explicit skill overlap recorded on this posting.
-              </p>
+              <p className="text-[14px] text-muted">No skill overlap was recorded for this posting.</p>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="rounded-panel bg-ground border border-hairline p-3.5 space-y-2.5 min-w-0">
-                  <div className="flex items-center justify-between gap-2 text-[13px]">
-                    <span className="font-medium text-ink">Matched skills</span>
-                    <span className="font-mono text-[12px] px-1.5 py-0.5 rounded bg-good-bg text-good border border-good-line tabular-nums">
-                      {match.matched_skills.length}
-                    </span>
-                  </div>
-                  {match.matched_skills.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {match.matched_skills.map((skill, idx) => (
-                        <span
-                          key={idx}
-                          className="inline-flex items-center px-2.5 py-1 rounded text-[12px] font-medium bg-good-bg text-good border border-good-line max-w-full [overflow-wrap:anywhere] break-words"
-                        >
-                          {skill}
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-[13px] text-muted">
-                      No listed skills matched directly.
-                    </p>
-                  )}
-                </div>
-
-                <div className="rounded-panel bg-ground border border-hairline p-3.5 space-y-2.5 min-w-0">
-                  <div className="flex items-center justify-between gap-2 text-[13px]">
-                    <span className="font-medium text-ink">Missing skills</span>
-                    <span className="font-mono text-[12px] px-1.5 py-0.5 rounded bg-pot-bg text-pot border border-pot-line tabular-nums">
-                      {match.missing_skills.length}
-                    </span>
-                  </div>
-                  {match.missing_skills.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {match.missing_skills.map((skill, idx) => (
-                        <span
-                          key={idx}
-                          className="inline-flex items-center px-2.5 py-1 rounded text-[12px] font-medium bg-pot-bg text-pot border border-pot-line max-w-full [overflow-wrap:anywhere] break-words"
-                        >
-                          {skill}
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-[13px] text-muted">
-                      No missing required skills flagged.
-                    </p>
-                  )}
-                </div>
-              </div>
+              <>
+                <p className="text-[15px] leading-[1.65] [overflow-wrap:anywhere]">
+                  <span className="text-ink font-medium">Found in your CV ({match.matched_skills.length}):</span>{' '}
+                  {match.matched_skills.length > 0 ? match.matched_skills.join(', ') : 'none listed'}
+                </p>
+                <p className="text-[15px] leading-[1.65] [overflow-wrap:anywhere]">
+                  <span className="text-ink font-medium">Not found ({match.missing_skills.length}):</span>{' '}
+                  {match.missing_skills.length > 0
+                    ? match.missing_skills.map((skill, idx) => (
+                        <React.Fragment key={idx}>
+                          <span className="underline decoration-[var(--bad)] decoration-dashed underline-offset-[3px]">{skill}</span>
+                          {idx < match.missing_skills.length - 1 ? ', ' : ''}
+                        </React.Fragment>
+                      ))
+                    : 'nothing required is missing'}
+                </p>
+              </>
             )}
-          </div>
+          </section>
         </div>
 
-        {/* Right: 7-Dimension Rule Breakdown + Radar */}
-        <div className="xl:col-span-5 rounded-panel bg-ground border border-hairline p-4 space-y-3.5 min-w-0">
-          <div className="flex items-center justify-between gap-2">
+        <section className="space-y-4 min-w-0 border-t border-hairline pt-5">
+          <div className="flex items-start justify-between gap-3">
             <div>
-              <h4 className="text-[14px] font-medium text-ink">
-                Seven rule weights
-              </h4>
-              <p className="text-[12px] font-mono text-muted">
-                100 pt total · V3.1 breakdown (does not set fit)
-              </p>
+              <h4 className="text-[15px] font-semibold text-ink">Seven checks</h4>
+              <p className="text-[13px] text-muted leading-snug mt-0.5">Each out of 100. They explain the fit; they do not set it.</p>
             </div>
             <button
               type="button"
               onClick={() => setShowRadar((prev) => !prev)}
               aria-expanded={showRadar}
-              className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-ctrl border border-hairline-strong bg-card text-[13px] font-medium text-ink hover:bg-surface transition-colors shrink-0"
+              className="inline-flex items-center gap-1 min-h-[44px] px-1 text-[13px] font-medium text-muted hover:text-ink transition-colors shrink-0"
             >
-              <span>{showRadar ? 'Hide radar' : 'Show radar'}</span>
-              {showRadar ? (
-                <ChevronUpIcon className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <ChevronDownIcon className="w-4 h-4" aria-hidden="true" />
-              )}
+              <span>{showRadar ? 'Hide chart' : 'Show chart'}</span>
+              {showRadar ? <ChevronUpIcon className="w-4 h-4" aria-hidden="true" /> : <ChevronDownIcon className="w-4 h-4" aria-hidden="true" />}
             </button>
           </div>
 
           {showRadar && (
-            <SevenAxisRadar scores={match.scores} unscored={unscored} />
+            <div className="max-w-[360px]">
+              <SevenAxisRadar scores={match.scores} unscored={unscored} />
+            </div>
           )}
 
-          <div className="space-y-2.5 pt-1">
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-3.5">
             {SCORE_DIMENSIONS.map((dim) => {
               const isUnscored = unscored.has(dim);
               const rawScore = match.scores[dim] ?? 0;
-              const weight = DIMENSION_WEIGHTS[dim];
-
               return (
-                <div key={dim} className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[13px]">
-                    <span
-                      className={
-                        isUnscored ? 'text-muted' : 'text-ink font-medium'
-                      }
-                    >
-                      {DIMENSION_LABELS[dim]}{' '}
-                      <span className="font-mono text-[11px] text-muted">
-                        ({weight}w)
-                      </span>
-                    </span>
-                    {isUnscored ? (
-                      <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-surface text-muted border border-hairline">
-                        not scored
-                      </span>
-                    ) : (
-                      <span className="font-mono text-[12px] font-medium text-ink tabular-nums">
-                        {Math.round(rawScore)}/100
-                      </span>
-                    )}
+                <div key={dim} className="space-y-1.5">
+                  <div className="flex items-baseline justify-between gap-2 text-[14px]">
+                    <dt className={isUnscored ? 'text-muted' : 'text-ink font-medium'}>
+                      {DIMENSION_LABELS[dim]} <span className="text-[12px] text-muted font-normal">weight {DIMENSION_WEIGHTS[dim]}</span>
+                    </dt>
+                    <dd className={`tabular-nums ${isUnscored ? 'text-[13px] text-muted' : 'text-ink font-medium'}`}>
+                      {isUnscored ? 'not scored' : Math.round(rawScore)}
+                    </dd>
                   </div>
                   <div className="w-full h-1.5 rounded-full bg-surface overflow-hidden">
                     {isUnscored ? (
                       <div className="w-full h-full border-t border-dashed border-hairline-strong" />
                     ) : (
-                      <div
-                        data-score-bar
-                        className="h-full rounded-full bar-brand origin-left"
-                        style={{
-                          width: `${Math.max(0, Math.min(100, rawScore))}%`,
-                        }}
-                      />
+                      <div data-score-bar className="h-full rounded-full bar-brand origin-left" style={{ width: `${Math.max(0, Math.min(100, rawScore))}%` }} />
                     )}
                   </div>
                 </div>
               );
             })}
-          </div>
-        </div>
+          </dl>
+        </section>
       </div>
 
-      {/* Footer Actions: Literal Quotes, Job Text, and Feedback */}
-      <div className="pt-4 border-t border-hairline flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <div className="pt-5 border-t border-hairline flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
           {evidenceEntries.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowEvidence((prev) => !prev)}
-              aria-expanded={showEvidence}
-              className="inline-flex items-center gap-2 min-h-[44px] px-3.5 rounded-ctrl border border-hairline-strong bg-ground text-[14px] font-medium text-ink hover:bg-surface transition-colors"
-            >
-              <ChatBubbleBottomCenterTextIcon
-                className="w-4 h-4 text-muted shrink-0"
-                aria-hidden="true"
-              />
-              <span>
-                {showEvidence
-                  ? 'Hide literal quotes'
-                  : `Inspect literal quotes (${evidenceEntries.length})`}
-              </span>
-              {showEvidence ? (
-                <ChevronUpIcon
-                  className="w-4 h-4 text-muted"
-                  aria-hidden="true"
-                />
-              ) : (
-                <ChevronDownIcon
-                  className="w-4 h-4 text-muted"
-                  aria-hidden="true"
-                />
-              )}
+            <button type="button" onClick={() => setShowEvidence((prev) => !prev)} aria-expanded={showEvidence} className={quietBtn}>
+              <ChatBubbleBottomCenterTextIcon className="w-4 h-4 text-muted shrink-0" aria-hidden="true" />
+              <span>{showEvidence ? 'Hide CV quotes' : `Show CV quotes (${evidenceEntries.length})`}</span>
+              {showEvidence ? <ChevronUpIcon className="w-4 h-4 text-muted" aria-hidden="true" /> : <ChevronDownIcon className="w-4 h-4 text-muted" aria-hidden="true" />}
             </button>
           )}
-
           {match.job_text && (
-            <button
-              type="button"
-              onClick={() => setShowJobText((prev) => !prev)}
-              aria-expanded={showJobText}
-              className="inline-flex items-center gap-2 min-h-[44px] px-3.5 rounded-ctrl border border-hairline-strong bg-ground text-[14px] font-medium text-ink hover:bg-surface transition-colors"
-            >
-              <DocumentTextIcon
-                className="w-4 h-4 text-muted shrink-0"
-                aria-hidden="true"
-              />
-              <span>
-                {showJobText ? 'Hide job posting' : 'Read job posting'}
-              </span>
-              {showJobText ? (
-                <ChevronUpIcon
-                  className="w-4 h-4 text-muted"
-                  aria-hidden="true"
-                />
-              ) : (
-                <ChevronDownIcon
-                  className="w-4 h-4 text-muted"
-                  aria-hidden="true"
-                />
-              )}
+            <button type="button" onClick={() => setShowJobText((prev) => !prev)} aria-expanded={showJobText} className={quietBtn}>
+              <DocumentTextIcon className="w-4 h-4 text-muted shrink-0" aria-hidden="true" />
+              <span>{showJobText ? 'Hide job posting' : 'Read job posting'}</span>
+              {showJobText ? <ChevronUpIcon className="w-4 h-4 text-muted" aria-hidden="true" /> : <ChevronDownIcon className="w-4 h-4 text-muted" aria-hidden="true" />}
             </button>
           )}
         </div>
 
-        {/* Human Feedback Bar (/api/feedback) */}
         {typeof runId === 'number' && (
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={isSavingFeedback}
-              onClick={() => handleVoteClick(1)}
-              aria-pressed={vote === 1}
-              className={`inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-ctrl border text-[13px] font-medium transition-colors disabled:opacity-50 ${
-                vote === 1
-                  ? 'bg-good-bg text-good border-good-line'
-                  : 'bg-ground text-ink border-hairline-strong hover:bg-surface'
-              }`}
-            >
-              <HandThumbUpIcon
-                className="w-4 h-4 shrink-0"
-                aria-hidden="true"
-              />
+            <button type="button" disabled={isSavingFeedback} onClick={() => handleVoteClick(1)} aria-pressed={vote === 1} className={voteBtn(vote === 1, 'good')}>
+              <HandThumbUpIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Good match</span>
             </button>
-
-            <button
-              type="button"
-              disabled={isSavingFeedback}
-              onClick={() => handleVoteClick(-1)}
-              aria-pressed={vote === -1}
-              className={`inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-ctrl border text-[13px] font-medium transition-colors disabled:opacity-50 ${
-                vote === -1
-                  ? 'bg-bad-bg text-bad border-bad-line'
-                  : 'bg-ground text-ink border-hairline-strong hover:bg-surface'
-              }`}
-            >
-              <HandThumbDownIcon
-                className="w-4 h-4 shrink-0"
-                aria-hidden="true"
-              />
+            <button type="button" disabled={isSavingFeedback} onClick={() => handleVoteClick(-1)} aria-pressed={vote === -1} className={voteBtn(vote === -1, 'bad')}>
+              <HandThumbDownIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Bad match</span>
             </button>
-
-            <div className="inline-flex items-center gap-2">
-              <label
-                htmlFor={selectId}
-                className="text-[13px] text-muted whitespace-nowrap"
-              >
-                Verdict
-              </label>
-              <select
-                id={selectId}
-                value={overrideGrade}
-                disabled={isSavingFeedback}
-                onChange={handleGradeChange}
-                className="min-h-[44px] px-2.5 rounded-ctrl border border-hairline-strong bg-ground text-[14px] text-ink disabled:opacity-50"
-              >
-                <option value="">Model grade</option>
-                <option value="Good Fit">Good Fit</option>
-                <option value="Potential Fit">Potential Fit</option>
-                <option value="No Fit">No Fit</option>
-              </select>
-            </div>
-
+            <label htmlFor={selectId} className="sr-only">
+              Your verdict
+            </label>
+            <select
+              id={selectId}
+              value={overrideGrade}
+              disabled={isSavingFeedback}
+              onChange={handleGradeChange}
+              className="min-h-[44px] px-3 rounded-[10px] border border-hairline-strong bg-card text-[14px] text-ink disabled:opacity-50"
+            >
+              <option value="">Your verdict</option>
+              <option value="Good Fit">Good Fit</option>
+              <option value="Potential Fit">Potential Fit</option>
+              <option value="No Fit">No Fit</option>
+            </select>
             {feedbackSavedFlag && (
-              <span
-                role="status"
-                className="font-mono text-[12px] text-good px-1"
-              >
+              <span role="status" className="text-[13px] font-medium text-good px-1">
                 Saved
               </span>
             )}
@@ -832,48 +603,34 @@ const JobMatchCard: React.FC<JobMatchCardProps> = ({
         )}
       </div>
 
-      {/* Expandable Literal Quotes Drawer */}
       {showEvidence && evidenceEntries.length > 0 && (
-        <div className="rounded-panel bg-ground border border-hairline p-4 space-y-3">
-          <h5 className="text-[14px] font-medium text-ink">
-            Literal quotes from CV and job posting
-          </h5>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="rounded-[10px] bg-ground border border-hairline p-5 sm:p-6 space-y-4">
+          <h5 className="text-[14px] font-semibold text-ink">Quoted from your CV and the job posting</h5>
+          <dl className="space-y-3">
             {evidenceEntries.map(([dim, quotes]) => (
-              <div
-                key={dim}
-                className="rounded-ctrl bg-card border border-hairline p-3 space-y-1.5 min-w-0"
-              >
-                <p className="text-[13px] font-mono font-medium text-ink capitalize">
-                  {dim}
-                </p>
-                <ul className="space-y-1 pl-4 list-disc text-[13px] text-body leading-relaxed">
+              <div key={dim} className="grid grid-cols-1 sm:grid-cols-[120px_1fr] gap-1 sm:gap-5">
+                <dt className="text-[13px] text-muted capitalize pt-0.5">{dim}</dt>
+                <dd className="doc-text text-[16px] leading-[1.6] space-y-1 [overflow-wrap:anywhere] break-words">
                   {quotes.map((q, qIdx) => (
-                    <li
-                      key={qIdx}
-                      className="[overflow-wrap:anywhere] break-words"
-                    >
-                      {q}
-                    </li>
+                    <p key={qIdx}>
+                      <span className="hl">{q.normalize('NFC')}</span>
+                    </p>
                   ))}
-                </ul>
+                </dd>
               </div>
             ))}
-          </div>
+          </dl>
         </div>
       )}
 
-      {/* Expandable Job Posting Drawer */}
       {showJobText && match.job_text && (
-        <div className="rounded-panel bg-ground border border-hairline p-4 space-y-2">
-          <h5 className="text-[14px] font-medium text-ink">
-            {isPastedJob
-              ? 'Your pasted job description'
-              : `Full job posting (${match.jd})`}
+        <div className="rounded-[10px] bg-ground border border-hairline p-5 sm:p-6 space-y-3">
+          <h5 className="text-[14px] font-semibold text-ink">
+            {isPastedJob ? 'Your pasted job description' : `Full job posting (${match.jd})`}
           </h5>
-          <pre className="text-[13px] leading-relaxed text-body font-mono max-h-80 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] break-words m-0">
-            {match.job_text}
-          </pre>
+          <div className="doc-text text-[16px] leading-[1.65] max-h-96 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] break-words pr-2">
+            {match.job_text.normalize('NFC')}
+          </div>
         </div>
       )}
     </article>
@@ -1004,31 +761,19 @@ const AnalysisResults: React.FC<AnalysisResultsProps> = ({
       {/* Results Summary Bento Card */}
       <div
         data-result-card
-        className="bento-card bento-card--highlight p-5 sm:p-6 space-y-4"
+        className="bento-card p-6 sm:p-8 space-y-4"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-[12px] font-mono text-muted">
-              <span className="px-2 py-0.5 rounded bg-accent-soft text-accent-text border border-accent-line">
-                {result.ranking_model}
-              </span>
-              <span>as of {result.as_of}</span>
-              {typeof result.run_id === 'number' && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>run #{result.run_id}</span>
-                </>
-              )}
-            </div>
-            <h2 className="text-[22px] sm:text-[26px] leading-[1.2] text-ink">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="space-y-2 min-w-0">
+            <h2 className="text-[26px] sm:text-[30px] leading-[1.15] text-ink">
               {isPastedRun
-                ? 'Matched against your pasted job'
-                : `${matches.length} best of ${result.pool} candidate jobs`}{' '}
-              ·{' '}
-              <span className="font-mono tabular-nums">
-                {result.seconds.toFixed(1)} s
-              </span>
+                ? 'Your CV against the pasted job'
+                : `Top ${matches.length} of ${result.pool} jobs for your CV`}
             </h2>
+            <p className="text-[14px] text-muted tabular-nums">
+              {typeof result.run_id === 'number' ? `Run ${result.run_id}. ` : ''}
+              Matched in {result.seconds.toFixed(1)} seconds; experience counted up to {result.as_of}.
+            </p>
             {skippedCount > 0 && (
               <p className="text-[13px] text-pot">
                 {skippedCount} candidate posting{skippedCount === 1 ? '' : 's'}{' '}
@@ -1051,22 +796,14 @@ const AnalysisResults: React.FC<AnalysisResultsProps> = ({
 
         {/* Fit Score Formula Strip */}
         <div className="pt-3.5 border-t border-hairline space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <p className="text-[13px] text-muted leading-relaxed">
-              <span className="font-mono text-ink">
-                fit = 100 / (1 + exp(-logit))
-              </span>{' '}
-              from <span className="font-mono">{result.ranking_model}</span>{' '}
-              (5 rule scores + 3 cosines); verdict cut-offs around 32 and 86.
-              The 7-axis rule score is shown beside fit for breakdown only.
-            </p>
+          <div className="flex items-center">
             <button
               type="button"
               onClick={() => setShowFormula((prev) => !prev)}
               aria-expanded={showFormula}
-              className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-ctrl border border-hairline-strong bg-ground text-[13px] font-medium text-ink hover:bg-surface transition-colors shrink-0 self-start sm:self-auto"
+              className="inline-flex items-center gap-1.5 min-h-[44px] px-1 text-[14px] font-medium text-ink hover:text-accent-text transition-colors"
             >
-              <span>{showFormula ? 'Hide formula' : 'Score formula'}</span>
+              <span>{showFormula ? 'Hide how the match score is calculated' : 'How the match score is calculated'}</span>
               {showFormula ? (
                 <ChevronUpIcon className="w-4 h-4 text-muted" aria-hidden="true" />
               ) : (
@@ -1116,8 +853,9 @@ const AnalysisResults: React.FC<AnalysisResultsProps> = ({
               <p className="text-[12px] text-muted leading-relaxed">
                 The 7-dimension <span className="font-mono">rule_score</span>{' '}
                 (Skills 30, Title 20, Experience 15, Education 10, Industry 10,
-                Location 8, Salary 7) is shown beside each match for breakdown,
-                but does not set the 0–100 fit score or verdict.
+                Location 8, Salary 7) is shown beside each match as the
+                Requirements score. It does not set the order or the verdict;
+                the Match score (the fit above) does.
               </p>
             </div>
           )}
