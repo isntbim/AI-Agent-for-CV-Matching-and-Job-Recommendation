@@ -11,6 +11,7 @@ only the quantisation differs, so re-score the test set after building (scripts/
 """
 
 import argparse
+import gc
 import json
 import shutil
 import subprocess
@@ -26,6 +27,11 @@ PARAMETER temperature 0
 PARAMETER stop <|im_end|>
 PARAMETER stop <|endoftext|>
 """
+
+
+def index_names(base: Path, shard: str) -> set[str]:
+    weight_map = json.loads((base / "model.safetensors.index.json").read_text(encoding="utf-8"))["weight_map"]
+    return {k for k, v in weight_map.items() if v == shard}
 
 
 def merge_lora(base: Path, adapter: Path, out: Path) -> None:
@@ -47,6 +53,10 @@ def merge_lora(base: Path, adapter: Path, out: Path) -> None:
             shutil.copy(f, out / f.name)  # config, tokenizer, shard index: the shard names stay the same
     done = 0
     for shard in sorted(base.glob("*.safetensors")):
+        if (out / shard.name).exists() and (out / shard.name).stat().st_size == shard.stat().st_size:
+            done += sum(name in index_names(base, shard.name) for name in pairs)  # resumed: shard merged by an earlier run
+            continue
+        gc.collect()  # low commit charge on Windows: a run died loading shard 2 with os error 1455 (2026-11-26)
         tensors = load_file(shard)
         for name, (a, b) in pairs.items():
             if name in tensors:
@@ -70,7 +80,7 @@ def main() -> None:
     merged = args.models / f"{args.name}-merged"
     f16 = args.models / f"{args.name}-f16.gguf"
     gguf = args.models / f"{args.name}-{args.quant.lower()}.gguf"
-    if not (merged / "config.json").exists():
+    if not (merged / "model-00004-of-00004.safetensors").exists():  # last shard: a crashed merge resumes
         from huggingface_hub import snapshot_download
 
         merge_lora(Path(snapshot_download(BASE)), args.adapter, merged)  # the eval built prompts with the base tokenizer
