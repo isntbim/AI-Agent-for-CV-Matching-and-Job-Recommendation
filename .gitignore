@@ -22,10 +22,6 @@ credentials.json
 start-claude.ps1
 
 # Model weights, checkpoints & large binaries
-models/checkpoints/*
-!models/checkpoints/.gitkeep
-models/adapters/*
-!models/adapters/.gitkeep
 *.pt
 *.pth
 *.bin
@@ -48,8 +44,6 @@ data/processed/structured_jobs_vi/*
 !data/processed/structured_jobs_vi/.gitkeep
 data/datasets/matching_pairs/*
 !data/datasets/matching_pairs/.gitkeep
-data/datasets/hr_instructions/*
-!data/datasets/hr_instructions/.gitkeep
 data/evaluation/*
 !data/evaluation/.gitkeep
 *.parquet
@@ -109,6 +103,7 @@ crawlers/
 !/docs/
 /docs/*
 !/docs/README.md
+!/docs/labelling_guides/
 !/docs/guides/
 /docs/guides/*
 !/docs/guides/ats_scorer.md
@@ -140,11 +135,12 @@ data/datasets/qwen_training_v4/
 
 # Runtime / third-party, not project code
 unsloth_compiled_cache/
-.agents/skills/*
-!.agents/skills/o5-explanation/
-!.agents/skills/o5-explanation-vi/
-!.agents/skills/cv-teacher-label/
-!.agents/skills/jd-teacher-label/
+.agents/
 skills-lock.json
 data/datasets/o5_explanation/
 docs/research/ats_scorer/
+
+# local agent and editor tooling (kept on disk, not published)
+AGENTS.md
+.miruignore
+models/
