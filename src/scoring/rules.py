@@ -1,4 +1,8 @@
-"""Pure deterministic rules. Each dimension carries an attribution rule ID."""
+"""Pure deterministic rules. Each dimension carries an attribution rule ID.
+
+score_pair here is the old V2 scorer, kept to reproduce the thesis version table and its tests. The app scores
+with runtime_v3.score_pair_v3, which reuses the helpers below (_latest_title, relevant_months, is_partial_history).
+"""
 
 import re
 from datetime import date

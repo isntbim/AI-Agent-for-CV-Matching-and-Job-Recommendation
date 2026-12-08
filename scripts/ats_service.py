@@ -27,6 +27,7 @@ import os
 import re
 from datetime import date
 from pathlib import Path
+from typing import Any, TypedDict
 
 from src.parser.match_schemas import ATS_WEIGHTS
 from src.scoring.extraction import ExtractionCache, write_json
@@ -279,6 +280,24 @@ def reweight(result, weights: dict[str, float]):
     return result.model_copy(update={"unrounded_overall_score": total, "overall_score": display_score(total)})
 
 
+class MatchState(TypedDict, total=False):
+    cv_text: str                   # injection-stripped CV plain text
+    as_of: str                     # ISO date employment durations are measured to
+    top: int                       # max ranked matches to return
+    pool: int                      # number of corpus JDs to retrieve before reranking
+    jd_ids: Any                    # corpus JD ids to score (None until retrieval fills it)
+    jd_texts: dict[str, str] | None  # inline JD texts keyed by id (pasted mode)
+    rerank: bool                   # whether retrieval also runs the BGE cross-encoder
+    ranker: Any                    # optional pre-loaded Ranker instance
+    weights: Any                   # optional normalized recruiter dimension weights
+    client: Any                    # V4Client shared across CV and JD extraction
+    resume: Any                    # extracted CV document + facts
+    retrieved: bool                # True when hybrid retrieval ran
+    scored: list                   # (retrieval_rank, jd, job, ScoreResultV3) tuples
+    skipped: dict                  # jd id -> error summary for JDs that failed extraction
+    answer: dict                   # final ranked response dict
+
+
 def match(cv_text: str, as_of: str, top: int = 5, pool: int = 20, jd_ids: list[str] | None = None,
           rerank: bool = False, ranker: "Ranker | None" = None, on_step=None, on_token=None,
           jd_text: str | None = None, weights: dict[str, float] | None = None) -> dict:
@@ -317,111 +336,125 @@ def match(cv_text: str, as_of: str, top: int = 5, pool: int = 20, jd_ids: list[s
     return answer
 
 
+def extract_cv(state: MatchState) -> MatchState:
+    """Read the CV into structured facts (V4)."""
+    client = V4Client(_llm())
+    try:
+        return {"client": client, "resume": _cache(state["as_of"], client).get(state["cv_text"], "resume")}
+    except Exception as exc:
+        exc.source = "cv"
+        raise
+
+
+def needs_retrieval(state: MatchState) -> str:
+    """Skip retrieval when the caller already named the JDs."""
+    return "score" if state.get("jd_ids") else "retrieve"
+
+
+def retrieve_jobs(state: MatchState) -> MatchState:
+    """Find the `pool` closest corpus JDs."""
+    return {"retrieved": True,
+            "jd_ids": retrieve(state["resume"].document.model_dump(mode="json"), state["pool"], state["rerank"])}
+
+
+def score_jobs(state: MatchState) -> MatchState:
+    """Extract each JD and score it against the CV with V3.1."""
+    config = v31_config()
+    jd_texts = state.get("jd_texts") or {}
+    paths = None
+    skipped = {}
+    scored = []
+    seen = set()
+    for rank, jd in enumerate(state["jd_ids"], 1):
+        try:
+            if jd in jd_texts:
+                text = jd_texts[jd]
+            else:
+                if paths is None:
+                    paths = _jd_paths()
+                text = (ROOT / paths[jd]).read_text(encoding="utf-8")
+            if text in seen:  # the corpus holds a few postings twice (jd_150 = jd_342): identical text, identical score
+                continue
+            seen.add(text)
+            job = _cache(client=state["client"]).get(text, "job")
+        except Exception as exc:  # one bad JD must not sink a corpus run; a pasted JD has no fallback and must fail
+            if jd == "pasted":
+                exc.source = "jd"
+                raise
+            skipped[jd] = f"{type(exc).__name__}: {str(exc)[:200]}"
+            continue
+        result = score_pair_v3(state["resume"], job, as_of_date=date.fromisoformat(state["as_of"]),
+                               config=config, cv_text=state["cv_text"])
+        if state.get("weights"):
+            result = reweight(result, state["weights"])
+        scored.append((rank, jd, job, result))
+    return {"scored": scored, "skipped": skipped}
+
+
+def match_row(jd, rank, job, result, logit, grade, contrib, resume, jd_texts) -> dict:
+    """Build one match result row before sorting and O5 summarization."""
+    fit = 100 / (1 + math.exp(-logit))
+    row = {"jd": jd, "title": job.document.title, "retrieval_rank": rank, "fit": round(fit, 1),
+           "_logit": logit, "grade": GRADES[grade], "rule_score": result.overall_score,
+           "scores": result.scores.model_dump(), "matched_skills": result.matched_skills,
+           "missing_skills": result.missing_skills,
+           "explanation": explain(result, grade, round(fit, 1), Ranker.why(contrib), vague_titles(resume)),
+           "evidence": {k: v.evidence[:3] for k, v in result.dimensions.items()
+                        if v.supported and v.evidence}, "_o5": (job, result, grade, fit)}
+    if jd in jd_texts:
+        row["job_text"] = jd_texts[jd]
+    return row
+
+
+def add_summaries(rows: list[dict], state: MatchState, resume) -> None:
+    """Attach O5 summaries to the returned matches only, in the CV's language (template when O5 fails its check)."""
+    if not rows:
+        return
+    from scripts.o5_build_pairs import facts
+    from scripts.o5_faithfulness import is_vietnamese
+
+    llm, vi, as_of = _llm(), is_vietnamese(state["cv_text"]), date.fromisoformat(state["as_of"])
+    for row in rows[:state["top"]]:
+        job, result, grade, fit = row["_o5"]
+        row["summary"], row["summary_source"] = o5_explain(facts(resume, job, result, grade, fit, as_of), vi, llm)
+
+
+def rank_and_explain(state: MatchState) -> MatchState:
+    """Order by the ranking model and explain the top matches."""
+    rows = []
+    scored = state["scored"]
+    resume = state["resume"]
+    jd_texts = state.get("jd_texts") or {}
+    if scored:
+        ranker = state.get("ranker") or corpus_ranker()  # TF-IDF weights come from the whole corpus, never just the pool
+        cv_title = _latest_title(resume, date.fromisoformat(state["as_of"])) or next(
+            (w.position for w in resume.document.work if w.position), None)
+        logits = ranker.scores(state["cv_text"], cv_title, [(jd, job.document.title, r.unrounded_scores.model_dump())
+                                                            for _, jd, job, r in scored], texts=jd_texts or None)
+        for (rnk, jd, job, result), logit, contrib in zip(scored, logits, ranker.last_features):
+            rows.append(match_row(jd, rnk, job, result, logit, ranker.grade(logit), contrib, resume, jd_texts))
+    rows.sort(key=lambda r: (-r.pop("_logit"), r["retrieval_rank"]))
+    add_summaries(rows, state, resume)
+    for row in rows:
+        row.pop("_o5")
+    return {"answer": {"as_of": state["as_of"], "retrieved": bool(state.get("retrieved")), "pool": len(state["jd_ids"]),
+                       "matches": rows[:state["top"]], "skipped": state["skipped"], "ranking_model": "hybrid_qwen_v1",
+                       "weights": state.get("weights") or dict(ATS_WEIGHTS)}}
+
+
 @functools.lru_cache(maxsize=1)
 def service_graph():
     """extract (V4 + schema check + retry, itself a LangGraph in v4_client) -> retrieve (skipped when the caller
     names the JDs) -> score (extract each JD, V3.1) -> rank (final ranking model + explanations)."""
-    from typing import Any, TypedDict
-
     from langgraph.graph import END, StateGraph
 
-    class S(TypedDict, total=False):
-        cv_text: str
-        as_of: str
-        top: int
-        pool: int
-        jd_ids: Any
-        jd_texts: dict[str, str] | None
-        rerank: bool
-        ranker: Any
-        weights: Any
-        client: Any
-        resume: Any
-        retrieved: bool
-        scored: list
-        skipped: dict
-        answer: dict
-
-    def extract(s: S) -> S:
-        client = V4Client(_llm())
-        try:
-            return {"client": client, "resume": _cache(s["as_of"], client).get(s["cv_text"], "resume")}
-        except Exception as exc:
-            exc.source = "cv"
-            raise
-
-    def find(s: S) -> S:
-        return {"retrieved": True,
-                "jd_ids": retrieve(s["resume"].document.model_dump(mode="json"), s["pool"], s["rerank"])}
-
-    def score(s: S) -> S:
-        config, jd_texts, paths, skipped, scored, seen = v31_config(), s.get("jd_texts") or {}, None, {}, [], set()
-        for rank, jd in enumerate(s["jd_ids"], 1):
-            try:
-                if jd in jd_texts:
-                    text = jd_texts[jd]
-                else:
-                    if paths is None:
-                        paths = _jd_paths()
-                    text = (ROOT / paths[jd]).read_text(encoding="utf-8")
-                if text in seen:  # the corpus holds a few postings twice (jd_150 = jd_342): identical text, identical score
-                    continue
-                seen.add(text)
-                job = _cache(client=s["client"]).get(text, "job")
-            except Exception as exc:  # one bad JD must not sink a corpus run; a pasted JD has no fallback and must fail
-                if jd == "pasted":
-                    exc.source = "jd"
-                    raise
-                skipped[jd] = f"{type(exc).__name__}: {str(exc)[:200]}"
-                continue
-            result = score_pair_v3(s["resume"], job, as_of_date=date.fromisoformat(s["as_of"]),
-                                   config=config, cv_text=s["cv_text"])
-            if s.get("weights"):
-                result = reweight(result, s["weights"])
-            scored.append((rank, jd, job, result))
-        return {"scored": scored, "skipped": skipped}
-
-    def rank(s: S) -> S:
-        rows, scored, resume, jd_texts = [], s["scored"], s["resume"], s.get("jd_texts") or {}
-        if scored:
-            ranker = s.get("ranker") or corpus_ranker()  # TF-IDF weights come from the whole corpus, never just the pool
-            cv_title = _latest_title(resume, date.fromisoformat(s["as_of"])) or next(
-                (w.position for w in resume.document.work if w.position), None)
-            logits = ranker.scores(s["cv_text"], cv_title, [(jd, job.document.title, r.unrounded_scores.model_dump())
-                                                            for _, jd, job, r in scored], texts=jd_texts or None)
-            for (rnk, jd, job, result), logit, contrib in zip(scored, logits, ranker.last_features):
-                grade, fit = ranker.grade(logit), 100 / (1 + math.exp(-logit))
-                row = {"jd": jd, "title": job.document.title, "retrieval_rank": rnk, "fit": round(fit, 1),
-                       "_logit": logit, "grade": GRADES[grade], "rule_score": result.overall_score,
-                       "scores": result.scores.model_dump(), "matched_skills": result.matched_skills,
-                       "missing_skills": result.missing_skills,
-                       "explanation": explain(result, grade, round(fit, 1), Ranker.why(contrib), vague_titles(resume)),
-                       "evidence": {k: v.evidence[:3] for k, v in result.dimensions.items()
-                                    if v.supported and v.evidence}, "_o5": (job, result, grade, fit)}
-                if jd in jd_texts:
-                    row["job_text"] = jd_texts[jd]
-                rows.append(row)
-        rows.sort(key=lambda r: (-r.pop("_logit"), r["retrieval_rank"]))
-        if rows:  # O5 writes the explanations of the returned matches only, in the CV's language
-            from scripts.o5_build_pairs import facts
-            from scripts.o5_faithfulness import is_vietnamese
-
-            llm, vi, as_of = _llm(), is_vietnamese(s["cv_text"]), date.fromisoformat(s["as_of"])
-            for row in rows[:s["top"]]:
-                job, result, grade, fit = row["_o5"]
-                row["summary"], row["summary_source"] = o5_explain(facts(resume, job, result, grade, fit, as_of), vi, llm)
-        for row in rows:
-            row.pop("_o5")
-        return {"answer": {"as_of": s["as_of"], "retrieved": bool(s.get("retrieved")), "pool": len(s["jd_ids"]),
-                           "matches": rows[:s["top"]], "skipped": s["skipped"], "ranking_model": "hybrid_qwen_v1",
-                           "weights": s.get("weights") or dict(ATS_WEIGHTS)}}
-
-    g = StateGraph(S)
-    for name, fn in (("extract", extract), ("retrieve", find), ("score", score), ("rank", rank)):
-        g.add_node(name, fn)
+    g = StateGraph(MatchState)
+    g.add_node("extract", extract_cv)
+    g.add_node("retrieve", retrieve_jobs)
+    g.add_node("score", score_jobs)
+    g.add_node("rank", rank_and_explain)
     g.set_entry_point("extract")
-    g.add_conditional_edges("extract", lambda s: "score" if s.get("jd_ids") else "retrieve",
-                            {"retrieve": "retrieve", "score": "score"})
+    g.add_conditional_edges("extract", needs_retrieval, {"retrieve": "retrieve", "score": "score"})
     g.add_edge("retrieve", "score")
     g.add_edge("score", "rank")
     g.add_edge("rank", END)

@@ -277,21 +277,8 @@ class PDFExtractor:
 
         return y_header_bottom, y_footer_top
 
-    def _detect_two_columns(
-        self, page: Page, y_top: float, y_bottom: float
-    ) -> tuple[bool, float]:
-        """
-        Determine if the body zone has 2 columns. Returns (found, x_split).
-
-        Strategy A: Explicit vertical line/rect divider.
-        Strategy B: Gutter histogram on word X-coordinates.
-        """
-        width = page.width
-        body_height = y_bottom - y_top
-        if body_height <= 0:
-            return False, 0.0
-
-        # --- Strategy A: Vertical line or thin rect divider ---
+    def _divider_x(self, page: Page, body_height: float, width: float) -> float | None:
+        """Strategy A: x of a vertical line or thin rectangle that divides the body, if any."""
         for line in getattr(page, "lines", []):
             if abs(line.get("x0", 0) - line.get("x1", 0)) < 2.0:  # vertical
                 line_height = line.get("bottom", 0) - line.get("top", 0)
@@ -303,7 +290,7 @@ class PDFExtractor:
                         <= (1.0 - self.min_column_width_ratio) * width
                     ):
                         logger.debug(f"  Strategy A (line divider): x_split={x_pos:.1f}")
-                        return True, x_pos
+                        return x_pos
 
         for rect in getattr(page, "rects", []):
             rect_w = rect.get("x1", 0) - rect.get("x0", 0)
@@ -316,15 +303,20 @@ class PDFExtractor:
                     <= (1.0 - self.min_column_width_ratio) * width
                 ):
                     logger.debug(f"  Strategy A (rect divider): x_split={x_pos:.1f}")
-                    return True, x_pos
+                    return x_pos
 
-        # --- Strategy B: Gutter histogram ---
+        return None
+
+    def _gutter_x(
+        self, page: Page, y_top: float, y_bottom: float, width: float
+    ) -> float | None:
+        """Strategy B: x of the widest empty vertical gap between words, if both sides hold text."""
         body_words = [
             w for w in page.extract_words()
             if w["top"] >= y_top and w["bottom"] <= y_bottom
         ]
         if len(body_words) < 15:
-            return False, 0.0
+            return None
 
         min_search_x = int(self.min_column_width_ratio * width)
         max_search_x = int((1.0 - self.min_column_width_ratio) * width)
@@ -356,7 +348,7 @@ class PDFExtractor:
                 gutters.append((gap_len, gap_start, max_search_x + 1))
 
         if not gutters:
-            return False, 0.0
+            return None
 
         # Pick the widest gutter
         gutters.sort(key=lambda g: g[0], reverse=True)
@@ -371,9 +363,27 @@ class PDFExtractor:
                 f"  Strategy B (gutter): x_split={x_split:.1f}, "
                 f"left={left_count} words, right={right_count} words"
             )
-            return True, x_split
+            return x_split
 
-        return False, 0.0
+        return None
+
+    def _detect_two_columns(
+        self, page: Page, y_top: float, y_bottom: float
+    ) -> tuple[bool, float]:
+        """
+        Determine if the body zone has 2 columns. Returns (found, x_split).
+
+        Strategy A: Explicit vertical line/rect divider.
+        Strategy B: Gutter histogram on word X-coordinates.
+        """
+        width = page.width
+        body_height = y_bottom - y_top
+        if body_height <= 0:
+            return False, 0.0
+        x_split = self._divider_x(page, body_height, width)
+        if x_split is None:
+            x_split = self._gutter_x(page, y_top, y_bottom, width)
+        return (True, x_split) if x_split is not None else (False, 0.0)
 
     # ------------------------------------------------------------------
     # Helpers

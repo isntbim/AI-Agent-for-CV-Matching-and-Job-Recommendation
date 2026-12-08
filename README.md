@@ -36,6 +36,27 @@ CV file ─► text extraction + cleaning + prompt-injection guard (lines aimed 
 The whole flow is one LangGraph graph (`scripts/ats_service.py`, `service_graph`). Job descriptions are extracted once,
 offline (`--prepare-jds`).
 
+### Where the code for one request lives
+
+Read these files in this order to follow one CV from upload to answer:
+
+| Step | File | What to look at |
+|---|---|---|
+| Web page | `frontend/pages/analyze.tsx`, `recruiter.tsx`, `services/api.ts` | the upload form and the API calls |
+| API | `src/api/app.py` | `/api/match`: reads the file, calls `svc.match` |
+| CV text | `src/parser/extractors.py`, `injection_guard.py` | PDF/DOCX to text; lines aimed at the AI are removed |
+| Pipeline | `scripts/ats_service.py` | `match()` and `service_graph()`: the 4 steps, one function each |
+| Extract | `src/scoring/v4_client.py`, `extraction.py` | qwen-v4 call, validate → repair → retry, cache |
+| Retrieve | `src/retrieval/pipeline.py` | BGE-M3 + BM25 fused with RRF |
+| Score | `src/scoring/runtime_v3.py`, `skills_v3.py` | the 7 checks, one function each; skills is the largest |
+| Rank + explain | `scripts/ats_service.py` (`Ranker`, `explain`), `scripts/o5_*.py` | fit model, reasons, O5 summary + its guard |
+
+Besides `ats_service.py`, the app calls a few helpers in `scripts/`: `o5_build_pairs.py` (`facts`), `o5_faithfulness.py`
+(the guard), `o5_export_sft.py` (prompt and template), `qwen_repair.py`, `jd_teacher_check.py` (JD schema) and
+`retrieval.py` (`load_index`). Everything else there is evaluation, labelling, training-data or report tooling that
+produced the numbers in the thesis; it is kept frozen so those numbers stay reproducible. `src/scoring/rules.py`
+`score_pair` and `skills_v2.py` are the old V2 scorer, kept for the version table only.
+
 ## 3. Run it
 
 **Requirements:** an NVIDIA GPU with 12 GB, [Ollama](https://ollama.com) 0.40, Python 3.12, and the local data under

@@ -1,5 +1,7 @@
 """Evidence-backed ATS skills scoring with deterministic, one-use assignment.
 
+V2: used only by the old rules.score_pair. The app scores skills with skills_v3.score_skills_v3.
+
 The module is deliberately pure apart from hashing its own code for audit identity.
 Aliases are equivalences. Semantic relations are explicit, directional records;
 neither an embedding model nor a language model is consulted during scoring.

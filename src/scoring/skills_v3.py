@@ -557,9 +557,8 @@ def _text_mention(requirement: _Requirement, cv_text: str, taken: set[str]) -> t
     return None
 
 
-def score_skills_v3(resume: Any, job: Any, config: Any, cv_text: str | None = None) -> dict[str, Any]:
-    """Return an auditable, JSON-serializable result for the opt-in v3 ruleset. `cv_text` (the raw CV) is used only
-    under skills_policy "text_and_soft"."""
+def _policies(config: Any) -> tuple[str, str, str]:
+    """Read the three skills switches from the config and reject unknown values."""
     variant = _get(config, "variant", "full")
     depth_policy = _get(config, "depth_policy", "full") or "full"
     preferred_policy = _get(config, "preferred_policy", "separate") or "separate"
@@ -569,31 +568,42 @@ def score_skills_v3(resume: Any, job: Any, config: Any, cv_text: str | None = No
         raise ValueError(f"Unknown skills v3 variant: {variant}")
     if preferred_policy not in {"separate", "legacy_share"}:
         raise ValueError("Unknown Preferred policy")
-    candidates, cv_warnings, cv_merges = _prepare_candidates(resume)
-    requirements, jd_warnings, jd_merges = _prepare_requirements(job)
-    text_policy = _get(config, "skills_policy", "extracted") == "text_and_soft"
-    soft = [item for item in requirements if text_policy and (set(item.options) <= SOFT_SKILLS
+    return variant, depth_policy, preferred_policy
+
+
+def _soft_requirements(requirements: list[Any], text_policy: bool) -> list[Any]:
+    """Soft skills, languages and Vietnam law: listed apart, never scored (skills_policy text_and_soft)."""
+    return [item for item in requirements if text_policy and (set(item.options) <= SOFT_SKILLS
             or all(LOCAL_LAW.search(option) for option in item.options))]
-    requirements = [item for item in requirements if item not in soft]
-    warnings = cv_warnings + jd_warnings
-    if not candidates and not _get(_get(resume, "facts"), "no_skills", False):
-        warnings.append("CV has no supported skills and no explicit no-skills evidence.")
-    identity = _identity(resume, job, config)
+
+
+def _known_no_core(job: Any, requirements: list[Any], jd_warnings: list[str]) -> bool:
+    """True when a complete, unrejected JD annotation lists no Core skill (so there is no gate to fail)."""
     core_present = any(item.importance == "core" for item in requirements)
-    preferred_only_fallback = bool(requirements) and not any(item.importance != "preferred" for item in requirements)
     jd_annotation = _get(job, "annotation")
-    known_no_core = (
+    return (
         not core_present and not jd_warnings and jd_annotation is not None
         and _get(jd_annotation, "skills_status") == "complete"
         and _get(jd_annotation, "review_status") != "rejected"
     )
+
+
+def _annotation_warnings(resume: Any, job: Any) -> list[str]:
+    """Warn when either side's skills annotation is missing, incomplete or rejected."""
+    out: list[str] = []
     for side, item in (("CV", resume), ("JD", job)):
         annotation = _get(item, "annotation")
         if annotation is None or _get(annotation, "skills_status") != "complete":
-            warnings.append(f"{side} v3 skill annotation is missing or incomplete.")
+            out.append(f"{side} v3 skill annotation is missing or incomplete.")
         elif _get(annotation, "review_status") == "rejected":
-            warnings.append(f"{side} v3 annotation is rejected.")
-    result: dict[str, Any] = {
+            out.append(f"{side} v3 annotation is rejected.")
+    return out
+
+
+def _neutral_result(preferred_only_fallback: bool, known_no_core: bool, warnings: list[str],
+                    merges: list[Any], identity: dict[str, Any]) -> dict[str, Any]:
+    """The answer when skills evidence is incomplete: neutral 50, unsupported, Core failure not inferred."""
+    return {
         "score": 50,
         "supported": False,
         "basis": "missing_evidence",
@@ -617,7 +627,7 @@ def score_skills_v3(resume: Any, job: Any, config: Any, cv_text: str | None = No
         "force_mismatch": False,
         "strong_blocked": False,
         "warnings": sorted(set(warnings)),
-        "merges": cv_merges + jd_merges,
+        "merges": merges,
         "identity": identity,
         "evidence": [],
         "fulfilled_requirements": [],
@@ -626,6 +636,177 @@ def score_skills_v3(resume: Any, job: Any, config: Any, cv_text: str | None = No
         "unknown_requirements": [],
         "explanation": "Skills evidence is incomplete; the neutral score is 50 and Core failure is not inferred.",
     }
+
+
+def _unknown_requirement_row(item: Any) -> dict[str, Any]:
+    """A requirement that cannot be scored because review-level warnings block the skills evidence."""
+    return {"id": item.id, "requirement_id": item.id,
+        "source_ids": list(item.source_ids), "options": list(item.options), "importance": item.importance,
+        "weight": GROUP_WEIGHTS[item.importance], "candidate_skill": None, "selected_option": None,
+        "match_type": "unknown", "coefficient": None, "fulfillment_factor": None, "fulfillment": None,
+        "exact": False, "status": "unknown", "review_status": item.review_status,
+        "option_details": list(item.option_details), "required_level": None, "candidate_level": None,
+        "required_levels": {d["name"]: d.get("minimum_proficiency", "normal") for d in item.option_details},
+        "depth_status": "unsupported_annotation_depth", "depth_gap": None, "depth_credit": None,
+        "candidate_depth_evidence_status": None,
+        "effective_fulfillment": None, "existing_v2_f": None, "bonus_eligible": False,
+        "evidence": {"requirement_quote": item.quote, "importance_quote": item.importance_quote}}
+
+
+@dataclass(frozen=True)
+class _RequirementScore:
+    """The numbers for one requirement. The report row is built from these, never the other way round."""
+    candidate: Any
+    coefficient: float
+    factor: float
+    exact: bool
+    fulfillment: float
+    weight: float
+    depth: dict
+    legacy_factor: float
+    bonus_eligible: bool
+    bonus_factor: float
+    status: str
+
+
+def _score_requirement(requirement: Any, match: Any, candidates: list[Any], proficiency_enabled: bool,
+                       depth_policy: str) -> _RequirementScore:
+    """How well one requirement is met: the matched CV skill, its fulfilment, depth check and proficiency bonus."""
+    candidate = candidates[match.candidate_index] if match and match.candidate_index >= 0 else None
+    coefficient = match.coefficient if match else 0.0
+    factor = match.factor if match else 1.0
+    exact = bool(match and match.exact)
+    fulfillment = coefficient * factor
+    weight = GROUP_WEIGHTS[requirement.importance]
+    depth = _depth(candidate, requirement, match.option if match else None, exact)
+    legacy_factor = match.legacy_factor if match else 1.0
+    bonus_eligible = bool(candidate and proficiency_enabled and candidate.proficiency in {"advanced", "expert"}
+        and exact and requirement.importance != "preferred" and (
+        depth_policy != "full" or depth["required_level"] == "normal" or depth["depth_status"] == "meets_minimum"))
+    bonus_factor = BONUS[candidate.proficiency] if candidate and proficiency_enabled and bonus_eligible else 0.0
+    status = "full" if fulfillment == 1.0 else "partial" if fulfillment > 0 else "unmet"
+    return _RequirementScore(candidate, coefficient, factor, exact, fulfillment, weight, depth, legacy_factor,
+                             bonus_eligible, bonus_factor, status)
+
+
+def _requirement_row(requirement: Any, match: Any, mention: Any, score: _RequirementScore, preferred_policy: str,
+                     preferred_only_fallback: bool) -> dict[str, Any]:
+    """The report row for one requirement: which CV skill fulfils it, how well, its depth check and its quotes."""
+    candidate = score.candidate
+    row = {
+        "id": requirement.id,
+        "requirement_id": requirement.id,
+        "source_ids": list(requirement.source_ids),
+        "options": list(requirement.options),
+        "importance": requirement.importance,
+        "weight": score.weight,
+        "scoring_target": preferred_policy == "legacy_share" or requirement.importance != "preferred" or preferred_only_fallback,
+        "candidate_skill": candidate.name if candidate else None,
+        "selected_option": match.option if match else None,
+        "match_type": match.match_type if match else "none",
+        "alias_approval": (next((approval for original in requirement.original_options
+            if (approval := alias_provenance(candidate.original_name, original))), None)
+            if candidate and match and match.match_type == "alias" else None),
+        "relation_id": match.relation_id if match else None,
+        "relation_provisional": match.provisional if match else False,
+        "coefficient": score.coefficient,
+        "fulfillment_factor": score.factor,
+        "fulfillment": score.fulfillment,
+        "exact": score.exact,
+        "proficiency": candidate.proficiency if candidate else None,
+        "raw_proficiency": candidate.raw_proficiency if candidate else None,
+        "bonus_factor": score.bonus_factor if score.exact and requirement.importance != "preferred" else 0.0,
+        "status": score.status,
+        "evidence": {"requirement_quote": requirement.quote, "importance_quote": requirement.importance_quote, "skill_quote": candidate.skill_quote if candidate else None, "proficiency_quote": candidate.proficiency_quote if candidate else None, "provenance": candidate.provenance if candidate else None},
+        "review_status": requirement.review_status,
+        **score.depth,
+        "effective_fulfillment": score.fulfillment,
+        "existing_v2_f": score.legacy_factor,
+        "bonus_eligible": score.bonus_eligible,
+        "option_details": list(requirement.option_details),
+    }
+    if mention:
+        row.update(candidate_skill=mention[0], depth_status="cv_text_mention")
+        row["evidence"]["skill_quote"] = mention[1]
+    return row
+
+
+def _final_score(group_numerator: dict[str, float], group_denominator: dict[str, float],
+                 gate_numerator: float, bonus_numerator: float, required_denominator: float,
+                 core_present: bool, variant: str, preferred_policy: str,
+                 preferred_only_fallback: bool, proficiency_enabled: bool) -> dict[str, Any]:
+    """Combine the group fulfilments into the skills score, add the proficiency bonus, apply the Core gate."""
+    group_fulfillment: dict[str, float | None] = {group: None for group in GROUP_WEIGHTS}
+    group_shares: dict[str, float | None] = {group: None for group in GROUP_WEIGHTS}
+    shares = {group: 1.0 if variant == "equal_groups" else GROUP_SHARES[group] for group in GROUP_WEIGHTS}
+    if preferred_policy == "separate" and not preferred_only_fallback:
+        shares["preferred"] = 0.0
+    present_share = sum(shares[group] for group, denominator in group_denominator.items() if denominator)
+    base_score = 0.0
+    for group in GROUP_WEIGHTS:
+        denominator = group_denominator[group]
+        if not denominator:
+            continue
+        fulfillment = group_numerator[group] / denominator
+        share = shares[group] / present_share
+        group_fulfillment[group] = fulfillment
+        group_shares[group] = share
+        base_score += 100 * share * fulfillment
+    bonus = min(5.0, 25 * bonus_numerator / required_denominator) if required_denominator and proficiency_enabled else 0.0
+    before_gate = min(100.0, base_score + bonus)
+    after_gate = before_gate
+    gate_fulfillment = gate_numerator / group_denominator["core"] if core_present else None
+    gate_status = "not_applicable" if not core_present else "passed"
+    blocked = force_mismatch = False
+    if core_present and variant == "full":
+        # No rounded percentage or bonus participates in the gate decision.
+        if gate_fulfillment < 0.7:
+            gate_status = "failed"
+            after_gate = min(49.0, before_gate)
+            blocked = True
+            force_mismatch = gate_fulfillment < 0.5
+    elif core_present:
+        # The ablation explicitly disables Core gating, rather than claiming pass.
+        gate_status = "not_applicable"
+    return dict(
+        group_fulfillment=group_fulfillment,
+        group_shares=group_shares,
+        score=after_gate,
+        supported=True,
+        basis="annotated_skills_v3",
+        preferred_skill_coverage=100 * group_fulfillment["preferred"] if group_fulfillment["preferred"] is not None else None,
+        core_gate_fulfillment=gate_fulfillment,
+        base_skills=base_score,
+        bonus=bonus,
+        skills_before_gate=before_gate,
+        skills_after_gate=after_gate,
+        gate_status=gate_status,
+        force_mismatch=force_mismatch,
+        strong_blocked=blocked,
+        explanation=f"Skill fulfillment produces {base_score:.2f} base points and {bonus:.2f} proficiency bonus points. Preferred policy: {preferred_policy}; Preferred-only fallback: {preferred_only_fallback}. Core gate: {gate_status}. Final skills score: {display_score(after_gate):.1f}.",
+    )
+
+
+def score_skills_v3(resume: Any, job: Any, config: Any, cv_text: str | None = None) -> dict[str, Any]:
+    """Score how well the CV's skills cover the JD's skill requirements: prepare both lists, match each requirement
+    to at most one CV skill, credit depth, then combine the groups and apply the Core gate. Return an auditable,
+    JSON-serializable result for the opt-in v3 ruleset. `cv_text` (the raw CV) is used only under skills_policy
+    "text_and_soft"."""
+    variant, depth_policy, preferred_policy = _policies(config)
+    candidates, cv_warnings, cv_merges = _prepare_candidates(resume)
+    requirements, jd_warnings, jd_merges = _prepare_requirements(job)
+    text_policy = _get(config, "skills_policy", "extracted") == "text_and_soft"
+    soft = _soft_requirements(requirements, text_policy)
+    requirements = [item for item in requirements if item not in soft]
+    warnings = cv_warnings + jd_warnings
+    if not candidates and not _get(_get(resume, "facts"), "no_skills", False):
+        warnings.append("CV has no supported skills and no explicit no-skills evidence.")
+    identity = _identity(resume, job, config)
+    core_present = any(item.importance == "core" for item in requirements)
+    preferred_only_fallback = bool(requirements) and not any(item.importance != "preferred" for item in requirements)
+    known_no_core = _known_no_core(job, requirements, jd_warnings)
+    warnings += _annotation_warnings(resume, job)
+    result = _neutral_result(preferred_only_fallback, known_no_core, warnings, cv_merges + jd_merges, identity)
     if text_policy:
         result["soft_skills"] = [" or ".join(item.options) for item in soft]
         if cv_text:  # the raw text changes fulfilment, so it is part of the audit identity
@@ -643,18 +824,7 @@ def score_skills_v3(resume: Any, job: Any, config: Any, cv_text: str | None = No
     # (error-level evidence problems already fail extraction: ExtractionCache validates strictly).
     hard = any(any(marker in w for marker in HARD_WARNINGS) for w in warnings)
     if warnings and (hard or _get(config, "review_policy", "strict") == "strict"):
-        result["requirements"] = [{"id": item.id, "requirement_id": item.id,
-            "source_ids": list(item.source_ids), "options": list(item.options), "importance": item.importance,
-            "weight": GROUP_WEIGHTS[item.importance], "candidate_skill": None, "selected_option": None,
-            "match_type": "unknown", "coefficient": None, "fulfillment_factor": None, "fulfillment": None,
-            "exact": False, "status": "unknown", "review_status": item.review_status,
-            "option_details": list(item.option_details), "required_level": None, "candidate_level": None,
-            "required_levels": {d["name"]: d.get("minimum_proficiency", "normal") for d in item.option_details},
-            "depth_status": "unsupported_annotation_depth", "depth_gap": None, "depth_credit": None,
-            "candidate_depth_evidence_status": None,
-            "effective_fulfillment": None, "existing_v2_f": None, "bonus_eligible": False,
-            "evidence": {"requirement_quote": item.quote, "importance_quote": item.importance_quote}}
-            for item in requirements]
+        result["requirements"] = [_unknown_requirement_row(item) for item in requirements]
         result["unknown_requirements"] = [item.id for item in requirements]
         return result
 
@@ -676,56 +846,12 @@ def score_skills_v3(resume: Any, job: Any, config: Any, cv_text: str | None = No
         if mention:  # the CV text names the skill but the extraction missed it: a full match quoted from the CV
             match = _Match(-1, index, mention[0], 1.0, True, 1.0, "cv_text")
             taken.add(mention[0])
-        candidate = candidates[match.candidate_index] if match and match.candidate_index >= 0 else None
-        coefficient = match.coefficient if match else 0.0
-        factor = match.factor if match else 1.0
-        exact = bool(match and match.exact)
-        fulfillment = coefficient * factor
-        weight = GROUP_WEIGHTS[requirement.importance]
-        depth = _depth(candidate, requirement, match.option if match else None, exact)
-        legacy_factor = match.legacy_factor if match else 1.0
-        bonus_eligible = bool(candidate and proficiency_enabled and candidate.proficiency in {"advanced", "expert"}
-            and exact and requirement.importance != "preferred" and (
-            depth_policy != "full" or depth["required_level"] == "normal" or depth["depth_status"] == "meets_minimum"))
-        bonus_factor = BONUS[candidate.proficiency] if candidate and proficiency_enabled and bonus_eligible else 0.0
-        status = "full" if fulfillment == 1.0 else "partial" if fulfillment > 0 else "unmet"
-        row = {
-            "id": requirement.id,
-            "requirement_id": requirement.id,
-            "source_ids": list(requirement.source_ids),
-            "options": list(requirement.options),
-            "importance": requirement.importance,
-            "weight": weight,
-            "scoring_target": preferred_policy == "legacy_share" or requirement.importance != "preferred" or preferred_only_fallback,
-            "candidate_skill": candidate.name if candidate else None,
-            "selected_option": match.option if match else None,
-            "match_type": match.match_type if match else "none",
-            "alias_approval": (next((approval for original in requirement.original_options
-                if (approval := alias_provenance(candidate.original_name, original))), None)
-                if candidate and match and match.match_type == "alias" else None),
-            "relation_id": match.relation_id if match else None,
-            "relation_provisional": match.provisional if match else False,
-            "coefficient": coefficient,
-            "fulfillment_factor": factor,
-            "fulfillment": fulfillment,
-            "exact": exact,
-            "proficiency": candidate.proficiency if candidate else None,
-            "raw_proficiency": candidate.raw_proficiency if candidate else None,
-            "bonus_factor": bonus_factor if exact and requirement.importance != "preferred" else 0.0,
-            "status": status,
-            "evidence": {"requirement_quote": requirement.quote, "importance_quote": requirement.importance_quote, "skill_quote": candidate.skill_quote if candidate else None, "proficiency_quote": candidate.proficiency_quote if candidate else None, "provenance": candidate.provenance if candidate else None},
-            "review_status": requirement.review_status,
-            **depth,
-            "effective_fulfillment": fulfillment,
-            "existing_v2_f": legacy_factor,
-            "bonus_eligible": bonus_eligible,
-            "option_details": list(requirement.option_details),
-        }
-        if mention:
-            row.update(candidate_skill=mention[0], depth_status="cv_text_mention")
-            row["evidence"]["skill_quote"] = mention[1]
+        score = _score_requirement(requirement, match, candidates, proficiency_enabled, depth_policy)
+        row = _requirement_row(requirement, match, mention, score, preferred_policy, preferred_only_fallback)
+        weight, fulfillment, exact, candidate = score.weight, score.fulfillment, score.exact, score.candidate
+        factor, legacy_factor, bonus_factor = score.factor, score.legacy_factor, score.bonus_factor
         result["requirements"].append(row)
-        result[{"full": "fulfilled_requirements", "partial": "partial_requirements", "unmet": "unmet_requirements"}[status]].append(requirement.id)
+        result[{"full": "fulfilled_requirements", "partial": "partial_requirements", "unmet": "unmet_requirements"}[score.status]].append(requirement.id)
         label = " or ".join(requirement.options)
         if row["scoring_target"]:
             result["matched_skills" if fulfillment else "missing_skills"].append(label)
@@ -746,50 +872,8 @@ def score_skills_v3(resume: Any, job: Any, config: Any, cv_text: str | None = No
         if candidate or mention:
             result["evidence"].append(candidate.skill_quote if candidate else mention[1])
 
-    shares = {group: 1.0 if variant == "equal_groups" else GROUP_SHARES[group] for group in GROUP_WEIGHTS}
-    if preferred_policy == "separate" and not preferred_only_fallback:
-        shares["preferred"] = 0.0
-    present_share = sum(shares[group] for group, denominator in group_denominator.items() if denominator)
-    base_score = 0.0
-    for group in GROUP_WEIGHTS:
-        denominator = group_denominator[group]
-        if not denominator:
-            continue
-        fulfillment = group_numerator[group] / denominator
-        share = shares[group] / present_share
-        result["group_fulfillment"][group] = fulfillment
-        result["group_shares"][group] = share
-        base_score += 100 * share * fulfillment
-    bonus = min(5.0, 25 * bonus_numerator / required_denominator) if required_denominator and proficiency_enabled else 0.0
-    before_gate = min(100.0, base_score + bonus)
-    after_gate = before_gate
-    gate_fulfillment = gate_numerator / group_denominator["core"] if core_present else None
-    gate_status = "not_applicable" if not core_present else "passed"
-    blocked = force_mismatch = False
-    if core_present and variant == "full":
-        # No rounded percentage or bonus participates in the gate decision.
-        if gate_fulfillment < 0.7:
-            gate_status = "failed"
-            after_gate = min(49.0, before_gate)
-            blocked = True
-            force_mismatch = gate_fulfillment < 0.5
-    elif core_present:
-        # The ablation explicitly disables Core gating, rather than claiming pass.
-        gate_status = "not_applicable"
-    result.update(
-        score=after_gate,
-        supported=True,
-        basis="annotated_skills_v3",
-        preferred_skill_coverage=100 * result["group_fulfillment"]["preferred"] if result["group_fulfillment"]["preferred"] is not None else None,
-        core_gate_fulfillment=gate_fulfillment,
-        base_skills=base_score,
-        bonus=bonus,
-        skills_before_gate=before_gate,
-        skills_after_gate=after_gate,
-        gate_status=gate_status,
-        force_mismatch=force_mismatch,
-        strong_blocked=blocked,
-        evidence=sorted(set(result["evidence"])),
-        explanation=f"Skill fulfillment produces {base_score:.2f} base points and {bonus:.2f} proficiency bonus points. Preferred policy: {preferred_policy}; Preferred-only fallback: {preferred_only_fallback}. Core gate: {gate_status}. Final skills score: {display_score(after_gate):.1f}.",
-    )
+    result.update(_final_score(group_numerator, group_denominator, gate_numerator, bonus_numerator,
+                               required_denominator, core_present, variant, preferred_policy,
+                               preferred_only_fallback, proficiency_enabled),
+                  evidence=sorted(set(result["evidence"])))
     return result
