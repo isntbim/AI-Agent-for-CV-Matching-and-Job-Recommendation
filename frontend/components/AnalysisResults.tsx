@@ -282,6 +282,7 @@ interface JobMatchCardProps {
   runId?: number;
   initialFeedback?: SavedFeedback;
   onFeedbackSaved?: () => void;
+  weights?: Record<ScoreDimension, number>;
 }
 
 const JobMatchCard: React.FC<JobMatchCardProps> = ({
@@ -290,6 +291,7 @@ const JobMatchCard: React.FC<JobMatchCardProps> = ({
   runId,
   initialFeedback,
   onFeedbackSaved,
+  weights,
 }) => {
   const [showRadar, setShowRadar] = useState(rank === 1);
   const [showJobText, setShowJobText] = useState(false);
@@ -398,6 +400,20 @@ const JobMatchCard: React.FC<JobMatchCardProps> = ({
         : 'text-ink border-hairline-strong hover:border-ink'
     }`;
   const fitRounded = Math.round(Math.max(0, Math.min(100, match.fit)));
+  const getDimensionWeight = (dim: ScoreDimension): number => {
+    const custom = weights?.[dim];
+    return typeof custom === 'number' && Number.isFinite(custom)
+      ? Math.round(custom * 100)
+      : DIMENSION_WEIGHTS[dim];
+  };
+  const hasCustomWeights = Boolean(
+    weights &&
+      SCORE_DIMENSIONS.some(
+        (dim) =>
+          typeof weights[dim] === 'number' &&
+          Math.abs(weights[dim] * 100 - DIMENSION_WEIGHTS[dim]) > 0.05
+      )
+  );
 
   return (
     <article data-result-card className="bento-card p-6 sm:p-8 space-y-7">
@@ -432,7 +448,9 @@ const JobMatchCard: React.FC<JobMatchCardProps> = ({
           </div>
           <div aria-label={`Requirements score ${match.rule_score.toFixed(1)} out of 100`}>
             <p className="text-[13px] font-medium text-muted mb-1.5" title="The seven rule checks below (skills, title, experience, education, industry, location, salary), weighted">
-              Requirements score
+              {hasCustomWeights
+                ? 'Requirements score (recruiter weights)'
+                : 'Requirements score'}
             </p>
             <p className="text-[36px] sm:text-[42px] leading-none font-semibold text-ink tabular-nums">
               {Math.round(match.rule_score)}
@@ -531,7 +549,7 @@ const JobMatchCard: React.FC<JobMatchCardProps> = ({
                 <div key={dim} className="space-y-1.5">
                   <div className="flex items-baseline justify-between gap-2 text-[14px]">
                     <dt className={isUnscored ? 'text-muted' : 'text-ink font-medium'}>
-                      {DIMENSION_LABELS[dim]} <span className="text-[12px] text-muted font-normal">weight {DIMENSION_WEIGHTS[dim]}</span>
+                      {DIMENSION_LABELS[dim]} <span className="text-[12px] text-muted font-normal">weight {getDimensionWeight(dim)}</span>
                     </dt>
                     <dd className={`tabular-nums ${isUnscored ? 'text-[13px] text-muted' : 'text-ink font-medium'}`}>
                       {isUnscored ? 'not scored' : Math.round(rawScore)}
@@ -948,6 +966,7 @@ const AnalysisResults: React.FC<AnalysisResultsProps> = ({
               runId={result.run_id}
               initialFeedback={result.feedback?.[match.jd]}
               onFeedbackSaved={onFeedbackSaved}
+              weights={result.weights}
             />
           ))}
         </div>

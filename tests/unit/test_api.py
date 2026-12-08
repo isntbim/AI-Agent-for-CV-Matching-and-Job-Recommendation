@@ -40,8 +40,9 @@ def client(monkeypatch, tmp_path, history):
     monkeypatch.setattr(svc, "_llm", lambda: None)
     monkeypatch.setattr(svc, "_jd_paths", lambda: {"jd_001": "jd_001.txt"})
 
-    def fake_match(text, as_of, top, pool, ranker, on_step=None, on_token=None, jd_text=None):
-        calls.append((text, as_of, top, ranker) if jd_text is None else (text, as_of, top, ranker, jd_text))
+    def fake_match(text, as_of, top, pool, ranker, on_step=None, on_token=None, jd_text=None, weights=None):
+        entry = (text, as_of, top, ranker) if jd_text is None else (text, as_of, top, ranker, jd_text)
+        calls.append(entry if weights is None else (*entry, weights))
         for t in '{"skills": [' * 4 if on_token else ():
             on_token(t)
         nodes = ("extract", "score", "rank") if jd_text is not None else ("extract", "retrieve", "score", "rank")
@@ -220,3 +221,307 @@ def test_pasted_jd_validation_with_jobs_stream_and_history_reopen(client, monkey
     monkeypatch.setattr(svc, "match", fail_cv_match)
     cv_err = client.post("/api/match", data={"text": CV, "jd_text": jd})
     assert cv_err.status_code == 422 and "cv could not be read reliably" in cv_err.json()["detail"].lower()
+
+
+def test_saved_jds_crud_and_validation(client):
+    jd_text = ("We are hiring a Backend Python Engineer to build APIs with FastAPI, PostgreSQL, and Docker. " * 3).strip()
+    raw_weights = {"skills": 50, "title": 20, "experience": 15, "education": 5, "industry": 5, "location": 5, "salary": 0}
+    expected_weights = {k: v / 100 for k, v in raw_weights.items()}
+
+    r1 = client.post("/api/jds", json={
+        "title": "Backend Engineer",
+        "text": f"\r\n{jd_text}\r\n",
+        "weights": raw_weights,
+        "source_url": "https://careerviet.vn/vi/tim-viec-lam/backend.html",
+    })
+    assert r1.status_code == 200
+    first_id = r1.json()["id"]
+
+    other_jd_text = ("Platform Engineer designing Kubernetes clusters, Terraform modules, observability, and CI pipelines. " * 3).strip()
+    r2 = client.post("/api/jds", json={
+        "title": "Platform Engineer",
+        "text": other_jd_text,
+        "weights": {"skills": 100, "title": 0, "experience": 0, "education": 0, "industry": 0, "location": 0, "salary": 0},
+    })
+    assert r2.status_code == 200
+    second_id = r2.json()["id"]
+
+    listing = client.get("/api/jds")
+    assert listing.status_code == 200
+    items = listing.json()
+    assert [row["id"] for row in items] == [second_id, first_id]
+    assert all("text" not in row for row in items)
+    assert items[1]["title"] == "Backend Engineer"
+    assert items[1]["weights"] == pytest.approx(expected_weights)
+    assert items[1]["source_url"] == "https://careerviet.vn/vi/tim-viec-lam/backend.html"
+    assert items[0]["source_url"] is None
+
+    fetched = client.get(f"/api/jds/{first_id}")
+    assert fetched.status_code == 200
+    assert fetched.json()["text"] == jd_text
+    assert fetched.json()["weights"] == pytest.approx(expected_weights)
+    assert client.get("/api/jds/999999").status_code == 404
+
+    deleted = client.delete(f"/api/jds/{first_id}")
+    assert deleted.status_code == 200 and deleted.json() == {"deleted": True}
+    assert client.get(f"/api/jds/{first_id}").status_code == 404
+    assert client.delete(f"/api/jds/{first_id}").status_code == 404
+
+    # Bad weights -> 400 (missing key, negative, all zero, bool)
+    missing_key = {k: v for k, v in raw_weights.items() if k != "salary"}
+    negative = raw_weights | {"skills": -5}
+    all_zero = {k: 0 for k in raw_weights}
+    with_bool = raw_weights | {"skills": True}
+    for bad in (missing_key, negative, all_zero, with_bool):
+        assert client.post("/api/jds", json={"title": "Bad", "text": jd_text, "weights": bad}).status_code == 400
+
+    # Short text -> 400
+    assert client.post("/api/jds", json={"title": "Short", "text": "too short", "weights": raw_weights}).status_code == 400
+
+
+def test_match_with_saved_jd_id_and_conflicts(client):
+    import json
+    jd_text = ("Senior Python Developer building FastAPI microservices, SQL pipelines, and cloud deployments. " * 3).strip()
+    raw_weights = {"skills": 60, "title": 20, "experience": 20, "education": 0, "industry": 0, "location": 0, "salary": 0}
+    expected_weights = {"skills": 0.6, "title": 0.2, "experience": 0.2, "education": 0.0, "industry": 0.0, "location": 0.0, "salary": 0.0}
+
+    jd_id = client.post("/api/jds", json={"title": "Senior Python", "text": jd_text, "weights": raw_weights}).json()["id"]
+
+    # Unknown jd_id -> 404
+    assert client.post("/api/match", data={"text": CV, "jd_id": "999999"}).status_code == 404
+    assert client.post("/api/match/stream", data={"text": CV, "jd_id": "999999"}).status_code == 404
+
+    # jd_text + jd_id together -> 400
+    both = client.post("/api/match", data={"text": CV, "jd_text": jd_text, "jd_id": str(jd_id)})
+    assert both.status_code == 400 and both.json()["detail"] == "Send either jd_text or jd_id."
+    both_stream = client.post("/api/match/stream", data={"text": CV, "jd_text": jd_text, "jd_id": str(jd_id)})
+    assert both_stream.status_code == 400 and both_stream.json()["detail"] == "Send either jd_text or jd_id."
+    assert client.calls == []
+
+    # Match with jd_id passes saved text and normalized weights
+    res = client.post("/api/match", data={"text": CV, "as_of": "2026-11-04", "jd_id": str(jd_id)})
+    assert res.status_code == 200
+    assert len(client.calls) == 1
+    assert client.calls[0][:5] == (CV, "2026-11-04", 5, "RANKER", jd_text)
+    assert client.calls[0][5] == pytest.approx(expected_weights)
+
+    # Stream match with jd_id passes saved text and normalized weights
+    stream_res = client.post("/api/match/stream", data={"text": CV, "as_of": "2026-11-04", "jd_id": str(jd_id)})
+    assert stream_res.status_code == 200
+    events = [(e.split("\n")[0].removeprefix("event: "), json.loads(e.split("\n")[1].removeprefix("data: ")))
+              for e in stream_res.text.strip().split("\n\n")]
+    assert events[-1][0] == "result"
+    assert len(client.calls) == 2
+    assert client.calls[1][:5] == (CV, "2026-11-04", 5, "RANKER", jd_text)
+    assert client.calls[1][5] == pytest.approx(expected_weights)
+
+
+def test_pasted_jd_collection_dedup_and_invisibility(client):
+    from contextlib import closing
+    from src.api import app as app_mod
+
+    jd_a = (
+        "Senior Backend Python Engineer\n"
+        "Build reliable REST APIs with FastAPI, PostgreSQL, Redis, Docker, and automated testing in production. " * 3
+    ).strip()
+    jd_a_ws = "Senior Backend Python Engineer\r\n\n  " + jd_a.split("\n", 1)[1].replace(" ", "   ")
+    jd_b = jd_a.replace("PostgreSQL", "MySQL", 1)
+
+    assert client.post("/api/match", data={"text": CV, "jd_text": jd_a}).status_code == 200
+    assert client.post("/api/match/stream", data={"text": CV, "jd_text": jd_a}).status_code == 200
+    assert client.post("/api/match", data={"text": CV, "jd_text": jd_a_ws}).status_code == 200
+    assert client.post("/api/match", data={"text": CV, "jd_text": jd_b}).status_code == 200
+
+    with closing(app_mod.db()) as con:
+        rows = con.execute(
+            "SELECT id, origin, title, seen_count, same_as FROM jds ORDER BY id"
+        ).fetchall()
+    assert len(rows) == 2
+    assert rows[0][1] == "pasted" and rows[0][2] == "Senior Backend Python Engineer" and rows[0][3] == 3 and rows[0][4] is None
+    assert rows[1][1] == "pasted" and rows[1][3] == 1 and rows[1][4] is None
+
+    pasted_id = rows[0][0]
+    assert client.get("/api/jds").json() == []
+    assert client.get(f"/api/jds/{pasted_id}").status_code == 404
+    assert client.delete(f"/api/jds/{pasted_id}").status_code == 404
+    assert client.post("/api/match", data={"text": CV, "jd_id": str(pasted_id)}).status_code == 404
+
+    assert client.get("/api/jds/stats").json() == {
+        "recruiter": 0,
+        "pasted": 2,
+        "pasted_seen_total": 4,
+        "pasted_linked": 0,
+    }
+
+
+def test_pasted_and_recruiter_same_as_link_both_directions_and_delete(client):
+    from contextlib import closing
+    from src.api import app as app_mod
+
+    weights = {"skills": 30, "title": 20, "experience": 15, "education": 10, "industry": 10, "location": 8, "salary": 7}
+    jd_rec_first = (
+        "Data Platform Engineer\n"
+        "Own Spark, Airflow, dbt, BigQuery, and Python data pipelines across analytics and finance teams. " * 3
+    ).strip()
+    jd_paste_first = (
+        "Frontend React Engineer\n"
+        "Build accessible TypeScript, Next.js, Tailwind CSS, and GraphQL web applications for enterprise users. " * 3
+    ).strip()
+
+    # Direction 1: recruiter saves first, then user pastes same text
+    rec1_id = client.post("/api/jds", json={"title": "Data Platform Engineer", "text": jd_rec_first, "weights": weights}).json()["id"]
+    assert client.post("/api/match", data={"text": CV, "jd_text": jd_rec_first}).status_code == 200
+
+    # Direction 2: user pastes first, then recruiter saves same text
+    assert client.post("/api/match", data={"text": CV, "jd_text": jd_paste_first}).status_code == 200
+    rec2_id = client.post("/api/jds", json={"title": "Frontend React Engineer", "text": jd_paste_first, "weights": weights}).json()["id"]
+
+    # Matching via jd_id does not add a pasted row
+    assert client.post("/api/match", data={"text": CV, "jd_id": str(rec1_id)}).status_code == 200
+
+    with closing(app_mod.db()) as con:
+        pasted = con.execute("SELECT title, same_as FROM jds WHERE origin = 'pasted' ORDER BY id").fetchall()
+    assert pasted == [("Data Platform Engineer", rec1_id), ("Frontend React Engineer", rec2_id)]
+
+    assert client.get("/api/jds/stats").json() == {
+        "recruiter": 2,
+        "pasted": 2,
+        "pasted_seen_total": 2,
+        "pasted_linked": 2,
+    }
+
+    # Deleting a recruiter row clears same_as on linked pasted rows
+    assert client.delete(f"/api/jds/{rec1_id}").status_code == 200
+    with closing(app_mod.db()) as con:
+        pasted_after = con.execute("SELECT title, same_as FROM jds WHERE origin = 'pasted' ORDER BY id").fetchall()
+    assert pasted_after == [("Data Platform Engineer", None), ("Frontend React Engineer", rec2_id)]
+    assert client.get("/api/jds/stats").json() == {
+        "recruiter": 1,
+        "pasted": 2,
+        "pasted_seen_total": 2,
+        "pasted_linked": 1,
+    }
+
+
+def test_recruiter_duplicate_detection_409_and_force_save(client):
+    weights = {"skills": 40, "title": 20, "experience": 15, "education": 10, "industry": 5, "location": 5, "salary": 5}
+    long_jd = (
+        "We are looking for a Senior Backend Engineer to design distributed services in Python and Go, "
+        "maintain PostgreSQL schemas, optimize query plans, build resilient Kafka consumers, monitor "
+        "production latencies with Prometheus and Grafana, mentor junior developers during code reviews, "
+        "collaborate closely with product managers on roadmap planning, document architecture decisions, "
+        "and ship reliable APIs with comprehensive automated integration tests across staging environments."
+    )
+    near_copy = long_jd.replace("Grafana", "Datadog", 1)
+    reworded = (
+        "Hiring an experienced server-side developer focused on cloud infrastructure, containerized Rust "
+        "microservices, relational storage tuning, continuous delivery workflows, incident response, "
+        "security hardening, cross-functional sprint planning, and high-throughput external API gateways "
+        "serving global enterprise customers in Ho Chi Minh City."
+    )
+
+    first = client.post("/api/jds", json={"title": "Senior Backend Engineer", "text": long_jd, "weights": weights})
+    assert first.status_code == 200
+    first_id = first.json()["id"]
+
+    # Exact copy -> 409 with similarity 1.0
+    exact = client.post("/api/jds", json={"title": "Different Title Copy", "text": long_jd, "weights": weights})
+    assert exact.status_code == 409
+    exact_detail = exact.json()["detail"]
+    assert exact_detail["message"] == "This looks like a job you already saved."
+    assert exact_detail["matches"] == [{"id": first_id, "title": "Senior Backend Engineer", "similarity": 1.0}]
+
+    # Near copy (one word changed in long text, same title) -> 409 with 3-decimal similarity >= 0.90
+    near = client.post("/api/jds", json={"title": "Senior Backend Engineer", "text": near_copy, "weights": weights})
+    assert near.status_code == 409
+    near_matches = near.json()["detail"]["matches"]
+    assert len(near_matches) == 1 and near_matches[0]["id"] == first_id and 0.90 <= near_matches[0]["similarity"] < 1.0
+
+    # Near body with unrelated title -> allowed (title-token Jaccard < 0.60)
+    diff_title = client.post("/api/jds", json={"title": "Finance Operations Manager", "text": near_copy, "weights": weights})
+    assert diff_title.status_code == 200
+
+    # Reworded body with same title -> allowed (trigram Jaccard < 0.90)
+    reworded_res = client.post("/api/jds", json={"title": "Senior Backend Engineer", "text": reworded, "weights": weights})
+    assert reworded_res.status_code == 200
+
+    # force=True saves exact copy as a second recruiter row
+    forced = client.post("/api/jds", json={"title": "Senior Backend Engineer", "text": long_jd, "weights": weights, "force": True})
+    assert forced.status_code == 200 and forced.json()["id"] != first_id
+
+
+def test_collect_pasted_db_failure_does_not_block_match(client, monkeypatch):
+    from src.api import app as app_mod
+
+    jd_text = ("Staff Site Reliability Engineer maintaining Linux clusters, Terraform, Prometheus, and incident response. " * 3).strip()
+    orig_db = app_mod.db
+
+    def flaky_db():
+        import inspect
+        if any(f.function == "collect_pasted" for f in inspect.stack()):
+            raise RuntimeError("disk busy")
+        return orig_db()
+
+    monkeypatch.setattr(app_mod, "db", flaky_db)
+    res = client.post("/api/match", data={"text": CV, "jd_text": jd_text})
+    assert res.status_code == 200
+
+
+def test_jd_dedup_text_key_and_jaccard_helpers():
+    from src.api.jd_dedup import (
+        find_duplicate_recruiter_jds,
+        first_line_title,
+        lexical_normalize,
+        text_key,
+        title_jaccard,
+        trigram_jaccard,
+    )
+
+    # NFC + whitespace collapse; preserves case, punctuation, diacritics, numbers
+    assert text_key("  Lập  trình\r\nC#\t3.5  ") == text_key("La\u0323\u0302p trình C# 3.5")
+    assert text_key("Python C#") != text_key("python c#")
+    assert text_key("C# developer") != text_key("C developer")
+    assert text_key("3.5 years") != text_key("35 years")
+
+    assert first_line_title("\n  \n  Senior Engineer \nDetails") == "Senior Engineer"
+    assert len(first_line_title("x" * 250)) == 200
+
+    assert lexical_normalize("Senior (C#) - Developer, VN!") == "senior c developer vn"
+    assert title_jaccard("School Sales Supervisor", "School Sales Supervisor - Edtech") == pytest.approx(0.75)
+    assert title_jaccard("School Sales Supervisor", "Center Sales Supervisor") == pytest.approx(0.5)
+    assert trigram_jaccard("too short", "too short") == 0.0
+    assert trigram_jaccard("one two three four", "one two three four") == 1.0
+
+    # find_duplicate_recruiter_jds sorts best first and caps at 3
+    body = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma"
+    key = text_key(body)
+    existing = [(i, "Role", body, key) for i in range(1, 6)]
+    top3 = find_duplicate_recruiter_jds("Role", body, key, existing)
+    assert [m["id"] for m in top3] == [1, 2, 3] and all(m["similarity"] == 1.0 for m in top3)
+
+
+def test_same_as_moves_to_the_remaining_copy_after_delete(client):
+    from contextlib import closing
+    from src.api import app as app_mod
+
+    weights = {"skills": 30, "title": 20, "experience": 15, "education": 10, "industry": 10, "location": 8, "salary": 7}
+    jd = ("QA Automation Engineer\n" +"Write Playwright and pytest suites for payment APIs and web apps. " * 4).strip()
+    first = client.post("/api/jds", json={"title": "QA Automation Engineer", "text": jd, "weights": weights}).json()["id"]
+    assert client.post("/api/match", data={"text": CV, "jd_text": jd}).status_code == 200
+    second = client.post("/api/jds", json={"title": "QA Automation Engineer", "text": jd, "weights": weights,
+                                           "force": True}).json()["id"]
+    assert client.delete(f"/api/jds/{first}").status_code == 200
+    with closing(app_mod.db()) as con:
+        assert con.execute("SELECT same_as FROM jds WHERE origin = 'pasted'").fetchone()[0] == second
+
+
+def test_edit_saved_jd_changes_title_and_weights_only(client):
+    weights = {"skills": 30, "title": 20, "experience": 15, "education": 10, "industry": 10, "location": 8, "salary": 7}
+    jd = ("Mobile Developer\n" +"Ship Kotlin and Swift apps with CI, tests and crash monitoring for a fintech. " * 4).strip()
+    jd_id = client.post("/api/jds", json={"title": "Mobile Developer", "text": jd, "weights": weights}).json()["id"]
+    r = client.put(f"/api/jds/{jd_id}", json={"title": "Senior Mobile Developer", "weights": dict(weights, skills=0)})
+    assert r.status_code == 200
+    got = client.get(f"/api/jds/{jd_id}").json()
+    assert got["title"] == "Senior Mobile Developer" and got["text"] == jd and got["weights"]["skills"] == 0
+    assert client.put(f"/api/jds/{jd_id}", json={"title": "X", "weights": {"skills": 1}}).status_code == 400
+    assert client.put("/api/jds/99999", json={"title": "X", "weights": weights}).status_code == 404

@@ -9,6 +9,8 @@
   --card: #ffffff;
   --frag: #ffffff;
   --sheet: #ffffff;
+  /* recruiter weight bar: 7 categorical hues, CVD-validated (dataviz validate_palette.js) on #fff */
+  --w-1: #257de0; --w-2: #f47230; --w-3: #00b894; --w-4: #f2a600; --w-5: #ee7fac; --w-6: #008a17; --w-7: #6a4ce2;
   --ink: #1a1f29;
   --text: #2c3340;
   --muted: #5b6475;
@@ -61,6 +63,8 @@ html.dark {
   --bg: #12161d;
   --surface: #181d26;
   --card: #1d232e;
+  /* same hues stepped for the dark card #1d232e (validated) */
+  --w-1: #338ced; --w-2: #e76624; --w-3: #00a888; --w-4: #d28e05; --w-5: #e24d8b; --w-6: #0aac23; --w-7: #9887ef;
   --frag: #1d232e;
   --sheet: #222935;
   --ink: #eef1f6;
@@ -406,3 +410,21 @@ html.dark {
     transform: none !important;
   }
 }
+
+/* Recruiter weight sliders: drawn by hand so the track looks the same in every theme
+   (native accent-color makes Chrome pick a dark track for light hues). --c colour, --p value. */
+.weight-range { -webkit-appearance: none; appearance: none; background: transparent; height: 24px; cursor: pointer; }
+.weight-range::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 9999px;
+  background: linear-gradient(to right, var(--c) var(--p), var(--line-strong) var(--p));
+}
+.weight-range::-moz-range-track { height: 6px; border-radius: 9999px; background: var(--line-strong); }
+.weight-range::-moz-range-progress { height: 6px; border-radius: 9999px; background: var(--c); }
+.weight-range::-webkit-slider-thumb {
+  -webkit-appearance: none; margin-top: -5px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--c); border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--c);
+}
+.weight-range::-moz-range-thumb {
+  width: 12px; height: 12px; border-radius: 50%; background: var(--c); border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--c);
+}
+.weight-range:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }

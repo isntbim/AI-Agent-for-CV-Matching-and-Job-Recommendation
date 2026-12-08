@@ -15,6 +15,7 @@ type HealthState = 'loading' | 'ok' | 'degraded' | 'offline';
 const NAVIGATION = [
   { name: 'Overview', href: '/' },
   { name: 'Matcher', href: '/analyze' },
+  { name: 'For recruiters', href: '/login' },
   { name: 'Architecture', href: '/about' },
   { name: 'Guide', href: '/help' },
 ];
@@ -199,7 +200,8 @@ const Header: React.FC = () => {
     }
   };
 
-  const isActive = (path: string) => router.pathname === path;
+  const isActive = (path: string) =>
+    router.pathname === path || (path === '/login' && router.pathname === '/recruiter'); // login leads to the recruiter page
 
   const renderHealthStatus = () => {
     if (healthState === 'loading') {

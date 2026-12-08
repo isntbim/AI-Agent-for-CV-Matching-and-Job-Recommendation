@@ -28,8 +28,10 @@ import re
 from datetime import date
 from pathlib import Path
 
+from src.parser.match_schemas import ATS_WEIGHTS
 from src.scoring.extraction import ExtractionCache, write_json
 from src.scoring.models import ScorerConfig
+from src.scoring.models_v3 import display_score
 from src.scoring.normalization import contained_role
 from src.scoring.rules import _latest_title
 from src.scoring.runtime_v3 import score_pair_v3
@@ -254,9 +256,32 @@ def corpus_ranker() -> "Ranker":
     return Ranker({j: (ROOT / paths[j]).read_text(encoding="utf-8") for j in corpus_ids()})
 
 
+def normalize_weights(raw: dict) -> dict[str, float]:
+    """Validate 7 dimension weights (0..100, non-bool, sum > 0) and normalize them to fractions summing to 1."""
+    if not isinstance(raw, dict) or set(raw.keys()) != set(ATS_WEIGHTS.keys()):
+        raise ValueError(f"Weights must include exactly the 7 dimensions: {', '.join(ATS_WEIGHTS)}.")
+    cleaned: dict[str, float] = {}
+    for key in ATS_WEIGHTS:
+        val = raw[key]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not 0 <= val <= 100:
+            raise ValueError(f"Weight for {key} must be a number between 0 and 100.")
+        cleaned[key] = float(val)
+    total = sum(cleaned.values())
+    if total <= 0:
+        raise ValueError("At least one weight must be greater than 0.")
+    return {key: cleaned[key] / total for key in ATS_WEIGHTS}
+
+
+def reweight(result, weights: dict[str, float]):
+    """Recompute the rule overall_score using custom normalized dimension weights."""
+    # shortcut: coverage still uses the default weights; upgrade if recruiters need it
+    total = sum(w * getattr(result.unrounded_scores, k) for k, w in weights.items())
+    return result.model_copy(update={"unrounded_overall_score": total, "overall_score": display_score(total)})
+
+
 def match(cv_text: str, as_of: str, top: int = 5, pool: int = 20, jd_ids: list[str] | None = None,
           rerank: bool = False, ranker: "Ranker | None" = None, on_step=None, on_token=None,
-          jd_text: str | None = None) -> dict:
+          jd_text: str | None = None, weights: dict[str, float] | None = None) -> dict:
     """The service call: extract the CV, retrieve `pool` JDs, score each with V3.1, return the best `top` explained.
     When `jd_text` is given, retrieval is skipped and the CV is scored against that single pasted JD (`top` forced to 1).
     A JD whose extraction fails is reported in `skipped`, not silently dropped; a JD whose text repeats an earlier
@@ -277,7 +302,8 @@ def match(cv_text: str, as_of: str, top: int = 5, pool: int = 20, jd_ids: list[s
         llm.on_token = on_token
     try:
         for update in service_graph().stream({"cv_text": cv_text, "as_of": as_of, "top": top, "pool": pool,
-                                              "jd_ids": jd_ids, "jd_texts": jd_texts, "rerank": rerank, "ranker": ranker},
+                                              "jd_ids": jd_ids, "jd_texts": jd_texts, "rerank": rerank, "ranker": ranker,
+                                              "weights": weights},
                                              stream_mode="updates"):
             for node, out in update.items():
                 answer = (out or {}).get("answer", answer)
@@ -308,6 +334,7 @@ def service_graph():
         jd_texts: dict[str, str] | None
         rerank: bool
         ranker: Any
+        weights: Any
         client: Any
         resume: Any
         retrieved: bool
@@ -347,8 +374,11 @@ def service_graph():
                     raise
                 skipped[jd] = f"{type(exc).__name__}: {str(exc)[:200]}"
                 continue
-            scored.append((rank, jd, job, score_pair_v3(s["resume"], job, as_of_date=date.fromisoformat(s["as_of"]),
-                                                        config=config, cv_text=s["cv_text"])))
+            result = score_pair_v3(s["resume"], job, as_of_date=date.fromisoformat(s["as_of"]),
+                                   config=config, cv_text=s["cv_text"])
+            if s.get("weights"):
+                result = reweight(result, s["weights"])
+            scored.append((rank, jd, job, result))
         return {"scored": scored, "skipped": skipped}
 
     def rank(s: S) -> S:
@@ -383,7 +413,8 @@ def service_graph():
         for row in rows:
             row.pop("_o5")
         return {"answer": {"as_of": s["as_of"], "retrieved": bool(s.get("retrieved")), "pool": len(s["jd_ids"]),
-                           "matches": rows[:s["top"]], "skipped": s["skipped"], "ranking_model": "hybrid_qwen_v1"}}
+                           "matches": rows[:s["top"]], "skipped": s["skipped"], "ranking_model": "hybrid_qwen_v1",
+                           "weights": s.get("weights") or dict(ATS_WEIGHTS)}}
 
     g = StateGraph(S)
     for name, fn in (("extract", extract), ("retrieve", find), ("score", score), ("rank", rank)):

@@ -29,6 +29,9 @@ def _result(score: float, supported: bool, basis: str, rule_id: str,
 def _month(value: str | None, as_of: date, ongoing: bool = False) -> int | None:
     if ongoing and value and normalize(value) in {"present", "current", "ongoing", "now"}:
         return as_of.year * 12 + as_of.month
+    # A year-only end in a later year ("2025 - 2027", expected graduation) is ongoing too; other year-only dates stay unknown.
+    if ongoing and value and re.fullmatch(r"\d{4}", value) and int(value) > as_of.year:
+        return as_of.year * 12 + as_of.month
     if not value or not re.fullmatch(r"\d{4}-\d{2}(?:-\d{2})?", value):
         return None
     try:
@@ -36,7 +39,8 @@ def _month(value: str | None, as_of: date, ongoing: bool = False) -> int | None:
     except ValueError:
         return None
     if parsed > as_of:
-        return None
+        # A future end date (planned, e.g. internship to 2027) is still ongoing: count up to as_of, never beyond.
+        return as_of.year * 12 + as_of.month if ongoing else None
     return parsed.year * 12 + parsed.month
 
 
@@ -87,11 +91,16 @@ def is_partial_history(resume: ResumeInput, job_title: str, role_fn=role) -> boo
     return False
 
 
+def _starts_later(value: str | None, as_of: date) -> bool:
+    return bool(value and re.match(r"\d{4}", value) and value[:7] > f"{as_of:%Y-%m}")
+
+
 def _latest_title(resume: ResumeInput, as_of: date) -> str | None:
     if resume.document.basics.label:
         return resume.document.basics.label
     dated = [(end, work.position) for work in resume.document.work
-             if work.position and (end := _month(work.end_date, as_of, ongoing=True)) is not None]
+             if work.position and (end := _month(work.end_date, as_of, ongoing=True)) is not None
+             and not _starts_later(work.start_date, as_of)]  # a planned job is not the current title
     return max(dated, key=lambda item: item[0])[1] if dated else None
 
 

@@ -55,6 +55,28 @@ def test_experience_reads_roles_like_the_title_policy():
     assert not score_pair_v3(cv, jd, config=policy, as_of_date=AS_OF).dimensions["experience"].supported
 
 
+def test_future_end_date_counts_up_to_as_of():
+    cv, jd = inputs()  # same role with end "Present" = 48 months by 2024-01
+    cv.document.work[0].end_date = "2027-06"  # planned end (e.g. expected graduation): ongoing, not unknown
+    jd.document.seniority.min_years = 3
+    exp = score_pair_v3(cv, jd, config=STRICT, as_of_date=AS_OF).dimensions["experience"]
+    assert exp.supported and exp.score == 100  # was unsupported: a future date made the whole history unknown
+    cv.document.work[0].end_date = "2027"  # year-only, as Vietnamese CVs often write it
+    assert score_pair_v3(cv, jd, config=STRICT, as_of_date=AS_OF).dimensions["experience"].score == 100
+    cv.document.work[0].end_date = "2022"  # a past year-only end is still unknown (which month is not known)
+    assert not score_pair_v3(cv, jd, config=STRICT, as_of_date=AS_OF).dimensions["experience"].supported
+    cv.document.work[0].end_date, cv.document.work[0].start_date = "2027-06", "2025-01"  # a future start is still unknown
+    assert not score_pair_v3(cv, jd, config=STRICT, as_of_date=AS_OF).dimensions["experience"].supported
+
+
+def test_planned_job_is_not_the_current_title():
+    from src.scoring.rules import _latest_title
+    cv, _ = inputs()
+    cv.document.basics.label = None
+    cv.document.work.append(WorkExperience(position="Financial Accountant", start_date="2025-01", end_date="2026-06"))
+    assert _latest_title(cv, AS_OF) not in (None, "Financial Accountant")  # the 2025 job has not started by 2024-01
+
+
 def test_contained_role_scope_words_and_compounds():
     assert contained_role("Software Engineer Manager")[1] is None  # manages engineers, not one
     assert contained_role("Data Analyst/Data Engineer") == ("data analyst/data engineer", "data")  # family only

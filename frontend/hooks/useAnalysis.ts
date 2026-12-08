@@ -80,6 +80,7 @@ export const useAnalysis = (): UseAnalysisReturn => {
       top = 5,
       asOf,
       jdText,
+      jdId,
     }: MatchCvParams): Promise<boolean> => {
       const trimmedText = text?.trim() || '';
       if (!file && !trimmedText) {
@@ -98,10 +99,13 @@ export const useAnalysis = (): UseAnalysisReturn => {
         return false;
       }
 
-      const trimmedJd =
-        jdText?.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim() || '';
+      const hasJdId = typeof jdId === 'number';
+      const trimmedJd = hasJdId
+        ? ''
+        : jdText?.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim() || '';
       const jdCodePoints = Array.from(trimmedJd).length;
       if (
+        !hasJdId &&
         jdCodePoints > 0 &&
         (jdCodePoints < 200 || jdCodePoints > 12000)
       ) {
@@ -111,7 +115,7 @@ export const useAnalysis = (): UseAnalysisReturn => {
         toast.error(msg);
         return false;
       }
-      const pastedMode = jdCodePoints > 0;
+      const pastedMode = hasJdId || jdCodePoints > 0;
       const stepSequence: PipelineStep[] = pastedMode
         ? ['extract', 'score', 'rank']
         : STEP_ORDER;
@@ -145,7 +149,8 @@ export const useAnalysis = (): UseAnalysisReturn => {
             text: file ? undefined : trimmedText,
             top: pastedMode ? 1 : top,
             asOf,
-            jdText: pastedMode ? trimmedJd : undefined,
+            jdId: hasJdId ? jdId : undefined,
+            jdText: !hasJdId && pastedMode ? trimmedJd : undefined,
           },
           {
             signal: controller.signal,

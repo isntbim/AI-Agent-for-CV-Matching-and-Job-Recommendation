@@ -96,6 +96,7 @@ export interface MatchResponse {
   matches: JobMatch[];
   feedback?: Record<string, SavedFeedback>;
   injection_removed?: InjectionFinding[];
+  weights?: Record<ScoreDimension, number>;
 }
 
 export interface HealthResponse {
@@ -111,6 +112,7 @@ export interface MatchCvParams {
   top?: number;
   asOf?: string;
   jdText?: string;
+  jdId?: number;
 }
 
 export interface HistoryTopMatch {
@@ -134,6 +136,49 @@ export interface FeedbackPayload {
   vote: 1 | -1;
   grade?: FitGrade | null;
   comment?: string | null;
+}
+
+export interface FetchJdResponse {
+  text: string;
+  title: string;
+  source: string;
+  expired: boolean;
+}
+
+export interface SavedJdSummary {
+  id: number;
+  title: string;
+  created: string;
+  weights: Record<ScoreDimension, number>;
+  source_url: string | null;
+}
+
+export interface SavedJd extends SavedJdSummary {
+  text: string;
+}
+
+export interface SaveJdPayload {
+  title: string;
+  text: string;
+  weights: Record<ScoreDimension, number>;
+  source_url?: string | null;
+}
+
+export interface DuplicateJdMatch {
+  id: number;
+  title: string;
+  similarity: number;
+}
+
+export class DuplicateJdError extends Error {
+  matches: DuplicateJdMatch[];
+
+  constructor(message: string, matches: DuplicateJdMatch[]) {
+    super(message);
+    this.name = 'DuplicateJdError';
+    this.matches = matches;
+    Object.setPrototypeOf(this, DuplicateJdError.prototype);
+  }
 }
 
 export interface StreamCallbacks {
@@ -182,6 +227,7 @@ function buildMatchFormData({
   top = 5,
   asOf,
   jdText,
+  jdId,
 }: MatchCvParams): FormData {
   const formData = new FormData();
   if (file) {
@@ -193,12 +239,16 @@ function buildMatchFormData({
   if (asOf) {
     formData.append('as_of', asOf);
   }
-  const trimmedJd =
-    typeof jdText === 'string'
-      ? jdText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim()
-      : '';
-  if (trimmedJd.length > 0) {
-    formData.append('jd_text', trimmedJd);
+  if (typeof jdId === 'number') {
+    formData.append('jd_id', String(jdId));
+  } else {
+    const trimmedJd =
+      typeof jdText === 'string'
+        ? jdText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim()
+        : '';
+    if (trimmedJd.length > 0) {
+      formData.append('jd_text', trimmedJd);
+    }
   }
   return formData;
 }
@@ -208,6 +258,14 @@ function extractErrorMessage(error: unknown, fallback: string): string {
     const detail = error.response?.data?.detail;
     if (typeof detail === 'string' && detail.trim().length > 0) {
       return detail;
+    }
+    if (
+      detail &&
+      typeof detail === 'object' &&
+      !Array.isArray(detail) &&
+      typeof (detail as { message?: unknown }).message === 'string'
+    ) {
+      return (detail as { message: string }).message;
     }
     if (Array.isArray(detail) && detail.length > 0) {
       return detail
@@ -392,6 +450,113 @@ export async function submitFeedback(
   } catch (error) {
     throw new Error(
       extractErrorMessage(error, 'Failed to save match feedback.')
+    );
+  }
+}
+
+export async function fetchJdFromLink(url: string): Promise<FetchJdResponse> {
+  const formData = new FormData();
+  formData.append('url', url.trim());
+  try {
+    const response = await api.post<FetchJdResponse>(
+      `${API_BASE_URL}/api/jd/fetch`,
+      formData,
+      {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+        timeout: 20000,
+      }
+    );
+    return response.data;
+  } catch (error) {
+    if (axios.isAxiosError(error) && error.code === 'ECONNABORTED') {
+      throw new Error(
+        'Could not reach the page in time. Paste the JD text instead.'
+      );
+    }
+    throw new Error(
+      extractErrorMessage(
+        error,
+        'Could not fetch the job description from this link.'
+      )
+    );
+  }
+}
+
+export async function saveJd(
+  payload: SaveJdPayload,
+  force = false
+): Promise<{ id: number }> {
+  try {
+    const response = await api.post<{ id: number }>(
+      '/api/jds',
+      force ? { ...payload, force: true } : payload,
+      { timeout: 15000 }
+    );
+    return response.data;
+  } catch (error) {
+    if (axios.isAxiosError(error) && error.response?.status === 409) {
+      const detail = error.response.data?.detail;
+      if (detail && typeof detail === 'object' && Array.isArray(detail.matches)) {
+        throw new DuplicateJdError(
+          typeof detail.message === 'string'
+            ? detail.message
+            : 'This looks like a job you already saved.',
+          detail.matches as DuplicateJdMatch[]
+        );
+      }
+    }
+    throw new Error(extractErrorMessage(error, 'Failed to save job posting.'));
+  }
+}
+
+export async function listJds(): Promise<SavedJdSummary[]> {
+  try {
+    const response = await api.get<SavedJdSummary[]>('/api/jds', {
+      timeout: 10000,
+    });
+    return response.data;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to load saved jobs.'));
+  }
+}
+
+export async function getJd(jdId: number): Promise<SavedJd> {
+  try {
+    const response = await api.get<SavedJd>(`/api/jds/${jdId}`, {
+      timeout: 10000,
+    });
+    return response.data;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, `Failed to load job #${jdId}.`));
+  }
+}
+
+export async function updateJd(
+  jdId: number,
+  payload: { title: string; weights: Record<ScoreDimension, number> }
+): Promise<{ id: number }> {
+  try {
+    const response = await api.put<{ id: number }>(`/api/jds/${jdId}`, payload, {
+      timeout: 10000,
+    });
+    return response.data;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, `Failed to update job #${jdId}.`));
+  }
+}
+
+export async function deleteJd(jdId: number): Promise<{ deleted: boolean }> {
+  try {
+    const response = await api.delete<{ deleted: boolean }>(
+      `/api/jds/${jdId}`,
+      { timeout: 10000 }
+    );
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      extractErrorMessage(error, `Failed to delete job #${jdId}.`)
     );
   }
 }

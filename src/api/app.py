@@ -7,6 +7,7 @@ hybrid retrieval -> Hybrid + TF-IDF ranking -> O5 explanation of the V3.1 scores
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import queue
 import sqlite3
@@ -16,7 +17,7 @@ import time
 from contextlib import asynccontextmanager, closing
 from datetime import date, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
@@ -25,6 +26,10 @@ from prometheus_client.core import GaugeMetricFamily
 from pydantic import BaseModel, Field
 
 from scripts import ats_service as svc
+from src.api import jd_dedup
+from src.scraper import jd_link
+
+logger = logging.getLogger(__name__)
 
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_BYTES = 5 * 1024 * 1024
@@ -110,7 +115,7 @@ async def timing(request: Request, call_next):
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
-                   allow_methods=["GET", "POST"], allow_headers=["*"])
+                   allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["*"])
 
 
 def cv_text(upload: UploadFile | None, text: str | None) -> str:
@@ -162,6 +167,13 @@ def health() -> dict:
             "jobs": len(svc.corpus_ids()), "ranking_model": "hybrid_qwen_v1"}
 
 
+def jd_check(text: str) -> str:
+    jd = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not 200 <= len(jd) <= 12000:
+        raise HTTPException(400, "Job description must be between 200 and 12,000 characters.")
+    return jd
+
+
 def inputs(file: UploadFile | None, text: str | None, top: int, as_of: str | None,
            jd_text: str | None = None) -> tuple[str, str, str | None]:
     """(CV text, as_of date, optional pasted JD text) after the same checks for both match endpoints."""
@@ -171,12 +183,20 @@ def inputs(file: UploadFile | None, text: str | None, top: int, as_of: str | Non
         as_of = (date.fromisoformat(as_of) if as_of else date.today()).isoformat()
     except ValueError as exc:
         raise HTTPException(400, "as_of must be a date like 2026-11-04.") from exc
-    jd = jd_text.replace("\r\n", "\n").replace("\r", "\n").strip() if jd_text else ""
-    if not jd:
-        jd = None
-    elif not 200 <= len(jd) <= 12000:
-        raise HTTPException(400, "Job description must be between 200 and 12,000 characters.")
+    jd = jd_check(jd_text) if jd_text and jd_text.strip() else None
     return cv_text(file, text), as_of, jd
+
+
+def resolve_jd(jd_text: str | None, jd_id: int | None) -> tuple[str | None, dict[str, float] | None]:
+    if jd_id is None:
+        return jd_text, None
+    if jd_text and jd_text.strip():
+        raise HTTPException(400, "Send either jd_text or jd_id.")
+    with closing(db()) as con:
+        row = con.execute("SELECT text, weights FROM jds WHERE id = ? AND origin = 'recruiter'", (jd_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Job not found.")
+    return row[0], json.loads(row[1])
 
 
 def failure(exc: Exception, pasted: bool = False) -> HTTPException:
@@ -207,6 +227,10 @@ def with_jobs(out: dict) -> dict:
 RUNS_DDL = "CREATE TABLE IF NOT EXISTS runs (id {id} PRIMARY KEY, created TEXT, cv_sha TEXT, seconds REAL, answer TEXT)"
 FEEDBACK_DDL = """CREATE TABLE IF NOT EXISTS feedback (run_id INTEGER, jd TEXT, vote INTEGER, grade TEXT, comment TEXT,
                   created TEXT, PRIMARY KEY (run_id, jd))"""
+JDS_DDL = """CREATE TABLE IF NOT EXISTS jds (id {id} PRIMARY KEY, created TEXT, title TEXT, text TEXT, weights TEXT,
+             source_url TEXT, origin TEXT NOT NULL, text_key TEXT NOT NULL, seen_count INTEGER NOT NULL DEFAULT 1,
+             last_seen TEXT, same_as INTEGER)"""
+JDS_PASTED_IDX = "CREATE UNIQUE INDEX IF NOT EXISTS jds_pasted_key ON jds (text_key) WHERE origin = 'pasted'"
 
 
 class PgConnection:
@@ -234,11 +258,11 @@ SCHEMA_READY: set[str] = set()  # create the tables once per database, not on ev
 
 def db():
     if dsn := os.environ.get("HISTORY_DSN"):
-        con, key, ddl = PgConnection(dsn), dsn, [RUNS_DDL.format(id="SERIAL"), FEEDBACK_DDL]
+        con, key, ddl = PgConnection(dsn), dsn, [RUNS_DDL.format(id="SERIAL"), FEEDBACK_DDL, JDS_DDL.format(id="SERIAL"), JDS_PASTED_IDX]
     else:
         path = Path(os.environ.get("HISTORY_DB", svc.ROOT / "output/service/history.sqlite"))
         path.parent.mkdir(parents=True, exist_ok=True)
-        con, key, ddl = sqlite3.connect(path), str(path), [RUNS_DDL.format(id="INTEGER"), FEEDBACK_DDL]
+        con, key, ddl = sqlite3.connect(path), str(path), [RUNS_DDL.format(id="INTEGER"), FEEDBACK_DDL, JDS_DDL.format(id="INTEGER"), JDS_PASTED_IDX]
     if key not in SCHEMA_READY:
         with con:
             for statement in ddl:
@@ -256,18 +280,45 @@ def save(body: str, out: dict, seconds: float) -> dict:
     return with_jobs(out | {"run_id": run, "seconds": seconds})
 
 
+# saved/pasted JDs are not in candidate search; if they join it, dedupe by text_key before ranking
+def collect_pasted(text: str) -> None:
+    """Record a validated free-form pasted JD atomically; never blocks a match on DB error."""
+    try:
+        now = datetime.now().isoformat(timespec="seconds")
+        key = jd_dedup.text_key(text)
+        title = jd_dedup.first_line_title(text)
+        with closing(db()) as con, con:
+            con.execute(
+                "INSERT INTO jds (created, title, text, weights, source_url, origin, text_key, seen_count, last_seen, same_as) "
+                "VALUES (?, ?, ?, NULL, NULL, 'pasted', ?, 1, ?, "
+                "(SELECT id FROM jds WHERE origin = 'recruiter' AND text_key = ? ORDER BY id LIMIT 1)) "
+                "ON CONFLICT (text_key) WHERE origin = 'pasted' "
+                "DO UPDATE SET seen_count = jds.seen_count + 1, last_seen = excluded.last_seen, "
+                "same_as = COALESCE(jds.same_as, excluded.same_as)",
+                (now, title, text, key, now, key),
+            )
+    except Exception as exc:
+        logger.warning("Could not record pasted JD: %s", exc)
+
+
 @app.post("/api/match")
 def match(file: UploadFile | None = File(None), text: str | None = Form(None), top: int = Form(5),
-          as_of: str | None = Form(None), jd_text: str | None = Form(None)) -> dict:
+          as_of: str | None = Form(None), jd_text: str | None = Form(None),
+          jd_id: int | None = Form(None)) -> dict:
     """Synchronous: the CV extraction takes about a minute on the local GPU (instant for a CV seen before)."""
+    from_paste = jd_id is None
+    jd_text, weights = resolve_jd(jd_text, jd_id)
     body, as_of, jd_text = inputs(file, text, top, as_of, jd_text)
+    if from_paste and jd_text:
+        collect_pasted(jd_text)
+    extra = {"weights": weights} if weights is not None else {}
     start = time.perf_counter()
     WAITING.inc()
     with LOCK:
         WAITING.dec()
         try:
             with MATCH_SECONDS.time():
-                out = svc.match(body, as_of, top=top, pool=20, ranker=STATE["ranker"], jd_text=jd_text)
+                out = svc.match(body, as_of, top=top, pool=20, ranker=STATE["ranker"], jd_text=jd_text, **extra)
             MATCHES.labels("pasted" if jd_text else "corpus").inc()
         except Exception as exc:
             raise failure(exc, bool(jd_text)) from exc
@@ -276,11 +327,17 @@ def match(file: UploadFile | None = File(None), text: str | None = Form(None), t
 
 @app.post("/api/match/stream")
 def match_stream(file: UploadFile | None = File(None), text: str | None = Form(None), top: int = Form(5),
-                 as_of: str | None = Form(None), jd_text: str | None = Form(None)) -> StreamingResponse:
+                 as_of: str | None = Form(None), jd_text: str | None = Form(None),
+                 jd_id: int | None = Form(None)) -> StreamingResponse:
     """The same match as server-sent events: `token` (the extractor's output so far), `step` (each pipeline node done),
     then one `result` or `error`. The work runs in its own thread: a match that has started is saved to the history
     even if the browser disconnects; a request whose client left while it was still queued is skipped."""
+    from_paste = jd_id is None
+    jd_text, weights = resolve_jd(jd_text, jd_id)
     body, as_of, jd_text = inputs(file, text, top, as_of, jd_text)
+    if from_paste and jd_text:
+        collect_pasted(jd_text)
+    extra = {"weights": weights} if weights is not None else {}
     events: queue.Queue = queue.Queue()
     gone = threading.Event()  # the client left: skip the match if it has not started yet
 
@@ -301,7 +358,7 @@ def match_stream(file: UploadFile | None = File(None), text: str | None = Form(N
                 with MATCH_SECONDS.time():
                     out = svc.match(body, as_of, top=top, pool=20, ranker=STATE["ranker"], jd_text=jd_text,
                                     on_step=lambda n: events.put(("step", {"step": n, "seconds": round(time.perf_counter() - start, 1)})),
-                                    on_token=token)
+                                    on_token=token, **extra)
                 MATCHES.labels("pasted" if jd_text else "corpus").inc()
                 events.put(("result", save(body, out, round(time.perf_counter() - start, 1))))
             except Exception as exc:
@@ -368,3 +425,134 @@ def feedback(f: Feedback) -> dict:
                     "vote = excluded.vote, grade = excluded.grade, comment = excluded.comment, created = excluded.created",
                     (f.run_id, f.jd, f.vote, f.grade, f.comment, datetime.now().isoformat(timespec="seconds")))
     return {"saved": True}
+
+
+@app.post("/api/jd/fetch")
+def jd_fetch(url: str = Form(...)) -> dict:
+    """Fetch a job description from an allowed job-posting link."""
+    import httpx
+    try:
+        found = jd_link.fetch_jd(url)
+        if not 200 <= len(found["text"]) <= 12000:  # same limits as /api/match and /api/jds
+            raise jd_link.JDLinkError("This posting is too short or too long to use. Paste the JD text instead.")
+        return found
+    except jd_link.JDLinkError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "Could not reach the page. Paste the JD text instead.") from exc
+
+
+class SavedJD(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    text: str
+    weights: dict[str, Any]
+    source_url: str | None = None
+    force: bool = False
+
+
+@app.post("/api/jds")
+def create_jd(body: SavedJD) -> dict:
+    """Save a recruiter JD with per-JD normalized dimension weights."""
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(400, "Title is required.")
+    try:
+        weights = svc.normalize_weights(body.weights)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    text = jd_check(body.text)
+    source_url = (body.source_url or "").strip() or None
+    key = jd_dedup.text_key(text)
+    now = datetime.now().isoformat(timespec="seconds")
+    with closing(db()) as con, con:
+        if not body.force:
+            existing = con.execute(
+                "SELECT id, title, text, text_key FROM jds WHERE origin = 'recruiter'"
+            ).fetchall()
+            matches = jd_dedup.find_duplicate_recruiter_jds(title, text, key, existing)
+            if matches:
+                raise HTTPException(
+                    409,
+                    {"message": "This looks like a job you already saved.", "matches": matches},
+                )
+        jd_id = con.execute(
+            "INSERT INTO jds (created, title, text, weights, source_url, origin, text_key, seen_count, last_seen, same_as) "
+            "VALUES (?, ?, ?, ?, ?, 'recruiter', ?, 1, ?, NULL) RETURNING id",
+            (now, title, text, json.dumps(weights), source_url, key, now),
+        ).fetchone()[0]
+        con.execute(
+            "UPDATE jds SET same_as = ? WHERE origin = 'pasted' AND text_key = ? AND same_as IS NULL",
+            (jd_id, key),
+        )
+    return {"id": jd_id}
+
+
+@app.get("/api/jds")
+def list_jds() -> list[dict]:
+    """Saved recruiter JDs, newest first (without full text)."""
+    with closing(db()) as con:
+        rows = con.execute(
+            "SELECT id, title, created, weights, source_url FROM jds WHERE origin = 'recruiter' ORDER BY id DESC"
+        ).fetchall()
+    return [{"id": i, "title": t, "created": c, "weights": json.loads(w), "source_url": u} for i, t, c, w, u in rows]
+
+
+@app.get("/api/jds/stats")
+def jd_stats() -> dict:
+    """Counts of saved recruiter JDs and collected pasted JDs."""
+    with closing(db()) as con:
+        recruiter = con.execute("SELECT COUNT(*) FROM jds WHERE origin = 'recruiter'").fetchone()[0]
+        pasted, seen_total, linked = con.execute(
+            "SELECT COUNT(*), COALESCE(SUM(seen_count), 0), COUNT(same_as) FROM jds WHERE origin = 'pasted'"
+        ).fetchone()
+    return {
+        "recruiter": int(recruiter),
+        "pasted": int(pasted),
+        "pasted_seen_total": int(seen_total),
+        "pasted_linked": int(linked),
+    }
+
+
+@app.get("/api/jds/{jd_id}")
+def get_jd(jd_id: int) -> dict:
+    with closing(db()) as con:
+        row = con.execute(
+            "SELECT id, title, created, text, weights, source_url FROM jds WHERE id = ? AND origin = 'recruiter'",
+            (jd_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Job not found.")
+    return {"id": row[0], "title": row[1], "created": row[2], "text": row[3], "weights": json.loads(row[4]), "source_url": row[5]}
+
+
+class JDEdit(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    weights: dict[str, Any]
+
+
+@app.put("/api/jds/{jd_id}")
+def edit_jd(jd_id: int, body: JDEdit) -> dict:
+    """Change a saved JD's title and weights only: its text (and so its duplicate key and links) stays fixed."""
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(400, "Title is required.")
+    try:
+        weights = svc.normalize_weights(body.weights)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    with closing(db()) as con, con:
+        if not con.execute("UPDATE jds SET title = ?, weights = ? WHERE id = ? AND origin = 'recruiter'",
+                           (title, json.dumps(weights), jd_id)).rowcount:
+            raise HTTPException(404, "Job not found.")
+    return {"id": jd_id}
+
+
+@app.delete("/api/jds/{jd_id}")
+def delete_jd(jd_id: int) -> dict:
+    with closing(db()) as con, con:
+        deleted = con.execute("DELETE FROM jds WHERE id = ? AND origin = 'recruiter'", (jd_id,)).rowcount
+        if not deleted:
+            raise HTTPException(404, "Job not found.")
+        con.execute("UPDATE jds SET same_as = (SELECT r.id FROM jds r WHERE r.origin = 'recruiter' "
+                    "AND r.text_key = jds.text_key ORDER BY r.id LIMIT 1) WHERE same_as = ?", (jd_id,))  # next copy, else NULL
+    return {"deleted": True}
