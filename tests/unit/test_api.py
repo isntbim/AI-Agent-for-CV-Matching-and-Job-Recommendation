@@ -578,6 +578,8 @@ def test_listed_job_by_id(client):
 def test_listed_job_title_drops_the_file_label(client):
     (svc.ROOT / "jd_001.txt").write_text("Title: Backend Developer\nPython, Django.", encoding="utf-8")
     assert client.get("/api/jobs/jd_001").json()["title"] == "Backend Developer"
+    (svc.ROOT / "jd_001.txt").write_text("job_title:\nAccounting Specialist\n\ncompany_name:\nKK", encoding="utf-8")
+    assert client.get("/api/jobs/jd_001").json()["title"] == "Accounting Specialist"  # CareerViet layout
 
 
 def test_match_can_leave_out_closed_jobs(client):

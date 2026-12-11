@@ -460,7 +460,10 @@ def corpus_job(jd: str) -> dict:
     if path is None:
         raise HTTPException(404, f"No listed job with ID {jd}.")
     text = (svc.ROOT / path).read_text(encoding="utf-8")
-    return {"id": jd, "title": jd_dedup.first_line_title(text).removeprefix("Title:").strip(), "text": text}  # files open with "Title: ..."
+    lines = [line.strip() for line in text.splitlines() if line.strip()] or [""]
+    # ITviec files open with "Title: ...", CareerViet files with a "job_title:" line and the title on the next line
+    title = lines[1] if lines[0] == "job_title:" and len(lines) > 1 else lines[0].removeprefix("Title:").strip()
+    return {"id": jd, "title": title[:200], "text": text}
 
 
 class HiringWindow(BaseModel):
