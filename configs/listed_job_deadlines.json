@@ -1,0 +1,5 @@
+{
+  "_note": "Open-until date of each listed (searchable) job, YYYY-MM-DD. 'default' covers every job not named in 'jobs'. Set by the team for the service; the crawled deadlines in the raw data are not changed. The Matcher can leave out jobs closed before its 'Experience up to' date.",
+  "default": "2026-12-21",
+  "jobs": {}
+}

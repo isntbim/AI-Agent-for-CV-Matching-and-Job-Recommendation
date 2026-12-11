@@ -49,6 +49,8 @@ export interface JobMatchCardProps {
   initialFeedback?: SavedFeedback;
   onFeedbackSaved?: () => void;
   weights?: Record<ScoreDimension, number>;
+  /** the run's "experience up to" date: a job whose open-until date is earlier counts as closed */
+  asOf?: string;
 }
 
 const JobMatchCard: React.FC<JobMatchCardProps> = ({
@@ -58,6 +60,7 @@ const JobMatchCard: React.FC<JobMatchCardProps> = ({
   initialFeedback,
   onFeedbackSaved,
   weights,
+  asOf,
 }) => {
   const [showJobText, setShowJobText] = useState(false);
   const [showEvidence, setShowEvidence] = useState(false);
@@ -129,6 +132,13 @@ const JobMatchCard: React.FC<JobMatchCardProps> = ({
               </>
             )}
           </p>
+          {match.open_until && (
+            <p className="text-[13px] text-muted tabular-nums">
+              {asOf && match.open_until < asOf
+                ? `Hiring closed on ${match.open_until}.`
+                : `Open until ${match.open_until}.`}
+            </p>
+          )}
         </div>
         {/* two numbers, same weight: the match score ranks the jobs and sets the verdict; the requirements score is the
             7-check rule score (how much of the job's checklist the CV shows) */}

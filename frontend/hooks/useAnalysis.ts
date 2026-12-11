@@ -81,6 +81,7 @@ export const useAnalysis = (): UseAnalysisReturn => {
       asOf,
       jdText,
       jdId,
+      includeClosed,
     }: MatchCvParams): Promise<boolean> => {
       const trimmedText = text?.trim() || '';
       if (!file && !trimmedText) {
@@ -149,6 +150,7 @@ export const useAnalysis = (): UseAnalysisReturn => {
             text: file ? undefined : trimmedText,
             top: pastedMode ? 1 : top,
             asOf,
+            includeClosed,
             jdId: hasJdId ? jdId : undefined,
             jdText: !hasJdId && pastedMode ? trimmedJd : undefined,
           },

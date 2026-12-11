@@ -40,9 +40,12 @@ def client(monkeypatch, tmp_path, history):
     monkeypatch.setattr(svc, "_llm", lambda: None)
     monkeypatch.setattr(svc, "_jd_paths", lambda: {"jd_001": "jd_001.txt"})
 
-    def fake_match(text, as_of, top, pool, ranker, on_step=None, on_token=None, jd_text=None, weights=None):
+    def fake_match(text, as_of, top, pool, ranker, on_step=None, on_token=None, jd_text=None, weights=None,
+                   include_closed=True):
         entry = (text, as_of, top, ranker) if jd_text is None else (text, as_of, top, ranker, jd_text)
         calls.append(entry if weights is None else (*entry, weights))
+        if not include_closed:
+            calls.append("open jobs only")
         for t in '{"skills": [' * 4 if on_token else ():
             on_token(t)
         nodes = ("extract", "score", "rank") if jd_text is not None else ("extract", "retrieve", "score", "rank")
@@ -575,3 +578,10 @@ def test_listed_job_by_id(client):
 def test_listed_job_title_drops_the_file_label(client):
     (svc.ROOT / "jd_001.txt").write_text("Title: Backend Developer\nPython, Django.", encoding="utf-8")
     assert client.get("/api/jobs/jd_001").json()["title"] == "Backend Developer"
+
+
+def test_match_can_leave_out_closed_jobs(client):
+    assert client.post("/api/match", data={"text": CV}).status_code == 200
+    assert "open jobs only" not in client.calls  # included by default: results as evaluated
+    assert client.post("/api/match", data={"text": CV, "include_closed": "false"}).status_code == 200
+    assert client.calls[-1] == "open jobs only"

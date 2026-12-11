@@ -68,6 +68,8 @@ export interface JobMatch {
   summary_source?: 'o5' | 'template';
   evidence: Record<string, string[]>;
   job_text: string;
+  /** Last day a listed job is open (YYYY-MM-DD); absent for a pasted job. */
+  open_until?: string | null;
 }
 
 export interface SavedFeedback {
@@ -113,6 +115,8 @@ export interface MatchCvParams {
   asOf?: string;
   jdText?: string;
   jdId?: number;
+  /** false: leave out listed jobs closed before asOf (default: include them, as evaluated). */
+  includeClosed?: boolean;
 }
 
 export interface HistoryTopMatch {
@@ -232,6 +236,7 @@ function buildMatchFormData({
   asOf,
   jdText,
   jdId,
+  includeClosed = true,
 }: MatchCvParams): FormData {
   const formData = new FormData();
   if (file) {
@@ -242,6 +247,9 @@ function buildMatchFormData({
   formData.append('top', String(top));
   if (asOf) {
     formData.append('as_of', asOf);
+  }
+  if (!includeClosed) {
+    formData.append('include_closed', 'false');
   }
   if (typeof jdId === 'number') {
     formData.append('jd_id', String(jdId));

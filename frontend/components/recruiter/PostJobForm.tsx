@@ -5,7 +5,7 @@ import WeightShareBar from '../WeightShareBar';
 import JdLinkField from '../JdLinkField';
 import JdTextField, { measureJdText } from '../JdTextField';
 import { DIMENSION_LABELS, useJobWeights, WeightMap } from '../../hooks/useJobWeights';
-import { DuplicateJdError, DuplicateJdMatch, getJd, getListedJob, SavedJdSummary, saveJd, SCORE_DIMENSIONS, ScoreDimension, updateJd } from '../../services/api';
+import { DuplicateJdError, DuplicateJdMatch, getJd, getListedJob, SavedJdSummary, saveJd, SCORE_DIMENSIONS, ScoreDimension, todayIsoDate, updateJd } from '../../services/api';
 
 interface PostJobFormProps {
   editRequest: { job: SavedJdSummary } | null;
@@ -20,8 +20,9 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
   const [linkStatusResetKey, setLinkStatusResetKey] = useState(0);
   const [jobTitle, setJobTitle] = useState('');
   const [jobText, setJobText] = useState('');
-  const [hiringFrom, setHiringFrom] = useState('');
-  const [hiringUntil, setHiringUntil] = useState('');
+  // a new job's window starts as today..today; the recruiter moves the end date, or clears both
+  const [hiringFrom, setHiringFrom] = useState(() => todayIsoDate());
+  const [hiringUntil, setHiringUntil] = useState(() => todayIsoDate());
   const [isLoadingText, setIsLoadingText] = useState(false);
   const [listedId, setListedId] = useState('');
   const [listedNote, setListedNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -89,8 +90,8 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
   const clearJobForm = () => {
     setJobTitle('');
     setJobText('');
-    setHiringFrom('');
-    setHiringUntil('');
+    setHiringFrom(todayIsoDate());
+    setHiringUntil(todayIsoDate());
     setSourceUrl('');
     setLinkResetKey((k) => k + 1);
     setSaveError(null);

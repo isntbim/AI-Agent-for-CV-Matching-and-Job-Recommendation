@@ -181,12 +181,26 @@ const AnalysisResults: React.FC<AnalysisResultsProps> = ({
           data-result-card
           className="bento-card p-8 text-center space-y-2"
         >
-          <p className="text-[17px] font-medium text-ink">
-            No matching jobs were returned for this CV.
-          </p>
-          <p className="text-[15px] text-muted">
-            Upload a fuller CV or increase the number of returned jobs.
-          </p>
+          {result.retrieved && result.pool === 0 ? (
+            // the search found no open job: every candidate closed before the "experience up to" date
+            <>
+              <p className="text-[17px] font-medium text-ink">
+                No open jobs on {result.as_of}.
+              </p>
+              <p className="text-[15px] text-muted">
+                Tick Include closed jobs, or choose an earlier Experience up to date.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="text-[17px] font-medium text-ink">
+                No matching jobs were returned for this CV.
+              </p>
+              <p className="text-[15px] text-muted">
+                Upload a fuller CV or increase the number of returned jobs.
+              </p>
+            </>
+          )}
         </div>
       ) : (
         <div className="space-y-5">
@@ -199,6 +213,7 @@ const AnalysisResults: React.FC<AnalysisResultsProps> = ({
               initialFeedback={result.feedback?.[match.jd]}
               onFeedbackSaved={onFeedbackSaved}
               weights={result.weights}
+              asOf={result.as_of}
             />
           ))}
         </div>

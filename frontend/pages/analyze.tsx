@@ -32,6 +32,7 @@ const AnalyzePage: React.FC = () => {
   const [linkStatusResetKey, setLinkStatusResetKey] = useState(0);
   const [topJobs, setTopJobs] = useState<number>(5);
   const [asOf, setAsOf] = useState<string>(() => todayIsoDate());
+  const [includeClosed, setIncludeClosed] = useState(true);
 
   const pageRef = useRef<HTMLElement | null>(null);
   const jdCardRef = useRef<HTMLElement | null>(null);
@@ -215,6 +216,7 @@ const AnalyzePage: React.FC = () => {
       top: hasJdInput ? 1 : topJobs,
       asOf: asOf || undefined,
       jdText: hasJdInput ? normalizedJd : undefined,
+      includeClosed,
     });
     if (ok) {
       scrollResultsOnMobile();
@@ -467,6 +469,22 @@ const AnalyzePage: React.FC = () => {
                         />
                       </div>
                     </div>
+
+                    <label className="flex items-start gap-2.5 text-[14px] text-ink">
+                      <input
+                        type="checkbox"
+                        checked={includeClosed}
+                        disabled={isLoading || hasJdInput}
+                        onChange={(e) => setIncludeClosed(e.target.checked)}
+                        className="mt-1 h-4 w-4 shrink-0"
+                      />
+                      <span>
+                        Include closed jobs
+                        <span className="block text-[12.5px] text-muted leading-snug">
+                          Untick to leave out jobs whose hiring closed before the Experience up to date.
+                        </span>
+                      </span>
+                    </label>
 
                     {/* Primary Action */}
                     <button

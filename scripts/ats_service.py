@@ -19,6 +19,7 @@ embeddings 3.1 GB); with 3 slots qwen-v4 takes 10 GB and Ollama swaps the two mo
 """
 
 import argparse
+import collections
 import functools
 import hashlib
 import json
@@ -42,6 +43,7 @@ ROOT = Path(__file__).resolve().parent.parent
 JD_MANIFEST = ROOT / "output/scorer_v3/teacher_labels/jd/manifest.json"
 RELATIONS = ROOT / "configs/skill_relations_near_v1.json"
 HYBRID = ROOT / "configs/hybrid_qwen_v1.json"
+DEADLINES = ROOT / "configs/listed_job_deadlines.json"
 JD_EMB = ROOT / "output/service/jd_emb_qwen3_embedding.npz"
 GRADES = ("No Fit", "Potential Fit", "Good Fit")
 O5_MODEL = os.environ.get("O5_MODEL", "qwen-o5")  # scripts/qwen_build_ollama.py --name qwen-o5 --adapter <O5 v3>
@@ -216,7 +218,16 @@ def _retrieval_index():
     return docs, store, embedder, EmbeddingCache(cache / "embeddings", im["model"], im["revision"])
 
 
-def retrieve(cv_document: dict, top: int, rerank: bool) -> list[str]:
+def open_until() -> dict:
+    """Listed job id -> open-until date (YYYY-MM-DD), from configs/listed_job_deadlines.json; read per match, so an
+    edit applies without a restart. Unknown ids get the default; with no file, jobs have no date and never close."""
+    if not DEADLINES.exists():
+        return collections.defaultdict(lambda: None)
+    cfg = json.loads(DEADLINES.read_text(encoding="utf-8"))
+    return collections.defaultdict(lambda: cfg.get("default"), cfg.get("jobs", {}))
+
+
+def retrieve(cv_document: dict, rerank: bool) -> list[str]:
     from src.retrieval.pipeline import RetrievalPipeline
     from src.retrieval.reranker import BGEReranker, Candidate
     from src.retrieval.text import resume_text
@@ -228,7 +239,7 @@ def retrieve(cv_document: dict, top: int, rerank: bool) -> list[str]:
     reranker = BGEReranker(device="cpu", cache_dir=str(cache / "huggingface")) if rerank else None
     result = RetrievalPipeline([Candidate(d["id"], d["text"], 0) for d in docs], store, None, reranker).query(text, vector)
     # "results" is capped at 10 for the retrieval benchmark; without the reranker the full fused list is the same order
-    return [c.id for c in (result["results"] if rerank else result["hybrid"])[:top]]
+    return [c.id for c in (result["results"] if rerank else result["hybrid"])]
 
 
 @functools.lru_cache(maxsize=1)
@@ -288,6 +299,7 @@ class MatchState(TypedDict, total=False):
     jd_ids: Any                    # corpus JD ids to score (None until retrieval fills it)
     jd_texts: dict[str, str] | None  # inline JD texts keyed by id (pasted mode)
     rerank: bool                   # whether retrieval also runs the BGE cross-encoder
+    include_closed: bool           # False: leave out listed jobs whose open-until date is before as_of
     ranker: Any                    # optional pre-loaded Ranker instance
     weights: Any                   # optional normalized recruiter dimension weights
     client: Any                    # V4Client shared across CV and JD extraction
@@ -300,7 +312,7 @@ class MatchState(TypedDict, total=False):
 
 def match(cv_text: str, as_of: str, top: int = 5, pool: int = 20, jd_ids: list[str] | None = None,
           rerank: bool = False, ranker: "Ranker | None" = None, on_step=None, on_token=None,
-          jd_text: str | None = None, weights: dict[str, float] | None = None) -> dict:
+          jd_text: str | None = None, weights: dict[str, float] | None = None, include_closed: bool = True) -> dict:
     """The service call: extract the CV, retrieve `pool` JDs, score each with V3.1, return the best `top` explained.
     When `jd_text` is given, retrieval is skipped and the CV is scored against that single pasted JD (`top` forced to 1).
     A JD whose extraction fails is reported in `skipped`, not silently dropped; a JD whose text repeats an earlier
@@ -322,7 +334,7 @@ def match(cv_text: str, as_of: str, top: int = 5, pool: int = 20, jd_ids: list[s
     try:
         for update in service_graph().stream({"cv_text": cv_text, "as_of": as_of, "top": top, "pool": pool,
                                               "jd_ids": jd_ids, "jd_texts": jd_texts, "rerank": rerank, "ranker": ranker,
-                                              "weights": weights},
+                                              "weights": weights, "include_closed": include_closed},
                                              stream_mode="updates"):
             for node, out in update.items():
                 answer = (out or {}).get("answer", answer)
@@ -352,9 +364,14 @@ def needs_retrieval(state: MatchState) -> str:
 
 
 def retrieve_jobs(state: MatchState) -> MatchState:
-    """Find the `pool` closest corpus JDs."""
-    return {"retrieved": True,
-            "jd_ids": retrieve(state["resume"].document.model_dump(mode="json"), state["pool"], state["rerank"])}
+    """Find the `pool` closest corpus JDs, leaving out closed ones when asked."""
+    ids = retrieve(state["resume"].document.model_dump(mode="json"), state["rerank"])
+    if not state.get("include_closed", True):
+        # shortcut: filters the fused candidate list (about 50-100 jobs), so a mostly closed corpus can give fewer
+        # than `pool` jobs; filter inside the vector search if that ever matters
+        until = open_until()
+        ids = [jd for jd in ids if not until[jd] or until[jd] >= state["as_of"]]
+    return {"retrieved": True, "jd_ids": ids[:state["pool"]]}
 
 
 def score_jobs(state: MatchState) -> MatchState:
@@ -434,6 +451,10 @@ def rank_and_explain(state: MatchState) -> MatchState:
         for (rnk, jd, job, result), logit, contrib in zip(scored, logits, ranker.last_features):
             rows.append(match_row(jd, rnk, job, result, logit, ranker.grade(logit), contrib, resume, jd_texts))
     rows.sort(key=lambda r: (-r.pop("_logit"), r["retrieval_rank"]))
+    until = open_until()
+    for row in rows:
+        if row["jd"] not in jd_texts:  # a pasted job has no date
+            row["open_until"] = until[row["jd"]]
     add_summaries(rows, state, resume)
     for row in rows:
         row.pop("_o5")

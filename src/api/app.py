@@ -311,7 +311,7 @@ def collect_pasted(text: str) -> None:
 @app.post("/api/match")
 def match(file: UploadFile | None = File(None), text: str | None = Form(None), top: int = Form(5),
           as_of: str | None = Form(None), jd_text: str | None = Form(None),
-          jd_id: int | None = Form(None)) -> dict:
+          jd_id: int | None = Form(None), include_closed: bool = Form(True)) -> dict:
     """Synchronous: the CV extraction takes about a minute on the local GPU (instant for a CV seen before)."""
     from_paste = jd_id is None
     jd_text, weights = resolve_jd(jd_text, jd_id)
@@ -319,6 +319,8 @@ def match(file: UploadFile | None = File(None), text: str | None = Form(None), t
     if from_paste and jd_text:
         collect_pasted(jd_text)
     extra = {"weights": weights} if weights is not None else {}
+    if not include_closed:
+        extra["include_closed"] = False
     start = time.perf_counter()
     WAITING.inc()
     with LOCK:
@@ -335,7 +337,7 @@ def match(file: UploadFile | None = File(None), text: str | None = Form(None), t
 @app.post("/api/match/stream")
 def match_stream(file: UploadFile | None = File(None), text: str | None = Form(None), top: int = Form(5),
                  as_of: str | None = Form(None), jd_text: str | None = Form(None),
-                 jd_id: int | None = Form(None)) -> StreamingResponse:
+                 jd_id: int | None = Form(None), include_closed: bool = Form(True)) -> StreamingResponse:
     """The same match as server-sent events: `token` (the extractor's output so far), `step` (each pipeline node done),
     then one `result` or `error`. The work runs in its own thread: a match that has started is saved to the history
     even if the browser disconnects; a request whose client left while it was still queued is skipped."""
@@ -345,6 +347,8 @@ def match_stream(file: UploadFile | None = File(None), text: str | None = Form(N
     if from_paste and jd_text:
         collect_pasted(jd_text)
     extra = {"weights": weights} if weights is not None else {}
+    if not include_closed:
+        extra["include_closed"] = False
     events: queue.Queue = queue.Queue()
     gone = threading.Event()  # the client left: skip the match if it has not started yet
 

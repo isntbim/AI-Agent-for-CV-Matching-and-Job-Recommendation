@@ -231,3 +231,27 @@ def test_full_graph_pasted_jd_runs_ranker_and_o5_and_reraises_jd_failure(tmp_pat
     with pytest.raises(ExtractionError) as exc_info:
         svc.match("Candidate CV with Python and SQL", "2024-01-01", top=5, ranker=real_ranker, jd_text=pasted_jd)
     assert getattr(exc_info.value, "source", None) == "jd"
+
+
+def test_closed_listed_jobs_are_left_out_only_when_asked(monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+    from scripts import ats_service as svc
+
+    deadlines = tmp_path / "deadlines.json"
+    deadlines.write_text(json.dumps({"default": "2026-12-21", "jobs": {"jd_002": "2026-11-30"}}), encoding="utf-8")
+    monkeypatch.setattr(svc, "DEADLINES", deadlines)
+    monkeypatch.setattr(svc, "retrieve", lambda doc, rerank: ["jd_001", "jd_002", "jd_003"])
+    resume = SimpleNamespace(document=SimpleNamespace(model_dump=lambda mode: {}))
+
+    def pool(as_of, include_closed, size=20):
+        state = {"resume": resume, "rerank": False, "pool": size, "as_of": as_of, "include_closed": include_closed}
+        return svc.retrieve_jobs(state)["jd_ids"]
+
+    assert pool("2026-12-11", True) == ["jd_001", "jd_002", "jd_003"]
+    assert pool("2026-12-11", False) == ["jd_001", "jd_003"]
+    assert pool("2026-12-21", False) == ["jd_001", "jd_003"]  # open on its last day
+    assert pool("2026-12-22", False) == []
+    assert pool("2026-12-11", True, size=2) == ["jd_001", "jd_002"]
+    deadlines.unlink()  # no file: no job ever closes
+    assert pool("2027-06-01", False) == ["jd_001", "jd_002", "jd_003"]
