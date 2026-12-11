@@ -1,5 +1,5 @@
 // Section C of the recruiter page: upload or paste a CV, run match against the selected job, and display results.
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ArrowRightIcon,
   ExclamationCircleIcon,
@@ -27,6 +27,12 @@ const ScoreCvPanel: React.FC<ScoreCvPanelProps> = ({ job, analysis }) => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [pastedText, setPastedText] = useState('');
   const [asOf, setAsOf] = useState<string>(() => todayIsoDate());
+
+  // every CV for a job is measured to the same day: the end of its hiring window when it has one
+  const jobUntil = job?.hiring_until ?? null;
+  useEffect(() => {
+    setAsOf(jobUntil ?? todayIsoDate());
+  }, [job?.id, jobUntil]);
 
   const {
     isLoading,

@@ -22,6 +22,17 @@ from src.parser.extractors import (
 
 DATA_DIR = Path("data/raw/cvs")
 
+
+def _make_docx(tmp_path: Path) -> Path:
+    """A small CV built on the fly: the public CV set is all PDF, so DOCX tests cannot rely on it."""
+    from docx import Document
+    doc = Document()
+    doc.add_heading("Staff Accountant", level=1)
+    doc.add_paragraph("Reconciled bank accounts and prepared monthly payroll journals in Microsoft Excel.")
+    path = tmp_path / "cv.docx"
+    doc.save(path)
+    return path
+
 def _get_pdf_files(subdir: str = "", max_count: int = 3) -> list[Path]:
     """Return up to max_count PDF files from the dataset."""
     base = DATA_DIR / subdir if subdir else DATA_DIR
@@ -178,17 +189,9 @@ class TestDOCXExtractor:
         with pytest.raises((ValueError, Exception)):
             extractor.extract(bad_file)
 
-    @pytest.mark.skipif(
-        not list(DATA_DIR.rglob("*.docx")),
-        reason="No DOCX files found in data/raw/cvs/"
-    )
-    def test_smoke_extract_real_docx(self, extractor):
-        """Smoke test: extract text from real DOCX files."""
-        files = list(DATA_DIR.rglob("*.docx"))[:3]
-        for docx_path in files:
-            text = extractor.extract(docx_path)
-            assert isinstance(text, str)
-            assert len(text) > 10
+    def test_smoke_extract_docx(self, extractor, tmp_path):
+        text = extractor.extract(_make_docx(tmp_path))
+        assert "Staff Accountant" in text and "payroll journals" in text
 
 
 # ---------------------------------------------------------------------------
@@ -223,16 +226,8 @@ class TestExtractTextFromFile:
         text = extract_text_from_file(files[0])
         assert isinstance(text, str)
 
-    @pytest.mark.skipif(
-        not list(DATA_DIR.rglob("*.docx")),
-        reason="No DOCX files in dataset"
-    )
-    def test_factory_auto_detects_docx(self):
-        files = list(DATA_DIR.rglob("*.docx"))[:1]
-        if not files:
-            pytest.skip("No DOCX files available")
-        text = extract_text_from_file(files[0])
-        assert isinstance(text, str)
+    def test_factory_auto_detects_docx(self, tmp_path):
+        assert "Microsoft Excel" in extract_text_from_file(_make_docx(tmp_path))
 
 
 def test_clean_text_repairs_pdf_text_layer_artifacts():

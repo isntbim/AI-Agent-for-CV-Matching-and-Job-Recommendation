@@ -23,9 +23,9 @@ const PIPELINE_STAGES = [
     model: 'BAAI/bge-m3 + BM25 (CPU)',
     span: 'lg:col-span-6',
     summary:
-      'Searches the 361 indexed job postings (crawled from CareerViet and ITviec) by combining multilingual dense cosine similarity with BM25 lexical term matching.',
+      'Searches the indexed job postings (crawled from CareerViet and ITviec) by combining multilingual dense cosine similarity with BM25 lexical term matching.',
     detail:
-      'Reciprocal rank fusion narrows 361 postings down to a top-20 candidate pool in milliseconds on CPU without touching GPU VRAM.',
+      'Reciprocal rank fusion narrows the postings down to a top-20 candidate pool in milliseconds on CPU without touching GPU VRAM.',
   },
   {
     step: '03',
@@ -63,7 +63,7 @@ const API_ROUTES = [
   {
     method: 'GET',
     path: '/api/health',
-    desc: 'Ollama extractor status, corpus size (361), and active ranker',
+    desc: 'Ollama extractor status, corpus size, and active ranker',
   },
   {
     method: 'POST',
@@ -289,7 +289,7 @@ const AboutPage: React.FC = () => {
                   Four sequential stages per run
                 </h2>
                 <p className="text-[16px] text-body">
-                  All 361 job postings are pre-extracted offline; a
+                  Every job posting is pre-extracted offline; a
                   live request only extracts the uploaded CV once and caches it
                   by SHA-256 hash.
                 </p>

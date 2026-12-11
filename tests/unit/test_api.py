@@ -515,13 +515,63 @@ def test_same_as_moves_to_the_remaining_copy_after_delete(client):
         assert con.execute("SELECT same_as FROM jds WHERE origin = 'pasted'").fetchone()[0] == second
 
 
-def test_edit_saved_jd_changes_title_and_weights_only(client):
+def test_edit_saved_jd_title_weights_window_and_text(client):
+    from contextlib import closing
+    from src.api import app as app_mod
+
     weights = {"skills": 30, "title": 20, "experience": 15, "education": 10, "industry": 10, "location": 8, "salary": 7}
     jd = ("Mobile Developer\n" +"Ship Kotlin and Swift apps with CI, tests and crash monitoring for a fintech. " * 4).strip()
-    jd_id = client.post("/api/jds", json={"title": "Mobile Developer", "text": jd, "weights": weights}).json()["id"]
+    jd_id = client.post("/api/jds", json={"title": "Mobile Developer", "text": jd, "weights": weights,
+                                          "hiring_from": "2026-10-01", "hiring_until": "2026-12-31"}).json()["id"]
+    assert client.get("/api/jds").json()[0]["hiring_until"] == "2026-12-31"
     r = client.put(f"/api/jds/{jd_id}", json={"title": "Senior Mobile Developer", "weights": dict(weights, skills=0)})
     assert r.status_code == 200
     got = client.get(f"/api/jds/{jd_id}").json()
     assert got["title"] == "Senior Mobile Developer" and got["text"] == jd and got["weights"]["skills"] == 0
+    assert got["hiring_from"] is None and got["hiring_until"] is None  # PUT replaces the window
+
+    # a text edit moves the pasted-copy link from the old text to the new one
+    assert client.post("/api/match", data={"text": CV, "jd_text": jd}).status_code == 200
+    new_jd = jd.replace("fintech", "bank")
+    assert client.post("/api/match", data={"text": CV, "jd_text": new_jd}).status_code == 200
+    assert client.put(f"/api/jds/{jd_id}", json={"title": "Mobile Developer", "weights": weights, "text": new_jd,
+                                                 "hiring_until": "2027-01-15"}).status_code == 200
+    got = client.get(f"/api/jds/{jd_id}").json()
+    assert got["text"] == new_jd and got["hiring_until"] == "2027-01-15"
+    with closing(app_mod.db()) as con:
+        links = dict(con.execute("SELECT text, same_as FROM jds WHERE origin = 'pasted'").fetchall())
+    assert links == {jd: None, new_jd: jd_id}
+
     assert client.put(f"/api/jds/{jd_id}", json={"title": "X", "weights": {"skills": 1}}).status_code == 400
+    assert client.put(f"/api/jds/{jd_id}", json={"title": "X", "weights": weights, "text": "too short"}).status_code == 400
+    assert client.put(f"/api/jds/{jd_id}", json={"title": "X", "weights": weights, "hiring_from": "2026-12-31",
+                                                 "hiring_until": "2026-10-01"}).status_code == 400
+    assert client.post("/api/jds", json={"title": "X", "text": jd, "weights": weights,
+                                         "hiring_until": "not a date"}).status_code == 422
     assert client.put("/api/jds/99999", json={"title": "X", "weights": weights}).status_code == 404
+
+
+def test_old_sqlite_history_gets_the_hiring_window_columns(monkeypatch, tmp_path):
+    import sqlite3
+    from src.api import app as app_mod
+
+    path = tmp_path / "old.sqlite"
+    with sqlite3.connect(path) as con:  # the jds table as first released, without the hiring window
+        con.execute(app_mod.JDS_DDL.format(id="INTEGER").replace(", hiring_from TEXT, hiring_until TEXT", ""))
+    monkeypatch.delenv("HISTORY_DSN", raising=False)
+    monkeypatch.setenv("HISTORY_DB", str(path))
+    with app_mod.db() as con:
+        assert {"hiring_from", "hiring_until"} <= {r[1] for r in con.execute("PRAGMA table_info(jds)")}
+
+
+def test_listed_job_by_id(client):
+    got = client.get("/api/jobs/jd_001").json()
+    assert got == {"id": "jd_001", "title": "Backend Developer. Python, Django, PostgreSQL.",
+                   "text": "Backend Developer. Python, Django, PostgreSQL."}
+    assert client.get("/api/jobs/jd_999").status_code == 404
+    assert client.get("/api/jobs/..%2F..%2Fsecret").status_code == 404  # only known IDs are read
+
+
+def test_listed_job_title_drops_the_file_label(client):
+    (svc.ROOT / "jd_001.txt").write_text("Title: Backend Developer\nPython, Django.", encoding="utf-8")
+    assert client.get("/api/jobs/jd_001").json()["title"] == "Backend Developer"

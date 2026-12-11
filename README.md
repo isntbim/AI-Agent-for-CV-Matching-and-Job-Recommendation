@@ -6,7 +6,7 @@
 
 ## 1. What it does
 
-Upload one CV (PDF, DOCX or text). The service returns the best-fitting jobs from a corpus of 361 Vietnamese and English
+Upload one CV (PDF, DOCX or text). The service returns the best-fitting jobs from a corpus of Vietnamese and English
 job descriptions. Each job has a verdict (Good / Potential / No Fit), a fit score, seven component scores, the matched and
 missing skills with quotes from the CV, and a short explanation in the CV's language. A CV can also be scored against one
 pasted job description. The models run on one 12 GB GPU or on a Runpod serverless endpoint; no commercial LLM API is used

@@ -11,7 +11,7 @@ come from English synthetic labels; on the Vietnamese CareerViet corpus they are
   python -m scripts.ats_service CV.txt --as-of 2026-11-02 [--top 5] [--pool 20] [--jd jd_001 ...] [--rerank]
   python -m scripts.ats_service --prepare-jds [--workers 3]   # extract every corpus JD once (offline; resumable)
 
-Retrieval runs over the 361-JD English corpus (output/retrieval/corpus_v2 + index_v2) unless --jd names the JDs.
+Retrieval runs over the JD corpus (output/retrieval/corpus_v2 + index_v2) unless --jd names the JDs.
 Extractions are cached under output/service/extractions, so a JD or CV is extracted once per model/prompt version.
 Retrieval models run on the CPU; the ranking embeddings come from Ollama (qwen3-embedding:4b) next to the extractor.
 On a 12 GB GPU both fit only with one extraction slot: serve with OLLAMA_NUM_PARALLEL=1 for the demo (qwen-v4 6.6 GB +
@@ -252,7 +252,7 @@ def corpus_ids() -> list[str]:
 
 
 def corpus_ranker() -> "Ranker":
-    """The ranking model over the whole 361-JD corpus (the service's search space)."""
+    """The ranking model over the whole JD corpus (the service's search space)."""
     paths = _jd_paths()
     return Ranker({j: (ROOT / paths[j]).read_text(encoding="utf-8") for j in corpus_ids()})
 

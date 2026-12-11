@@ -259,7 +259,7 @@ const AnalyzePage: React.FC = () => {
             <header data-analyze-head className="space-y-2 max-w-3xl">
               <h1 className="text-[30px] sm:text-[38px] leading-[1.1] text-ink">
                 Match a CV against{' '}
-                361 job postings
+                our job postings
               </h1>
               <p className="text-[16px] text-body leading-relaxed">
                 Upload your CV or paste its text. Reading a new CV takes 20 to 60
@@ -392,7 +392,7 @@ const AnalyzePage: React.FC = () => {
                         </span>
                       </div>
                       <p className="text-[13.5px] text-muted leading-relaxed">
-                        Leave blank to search all 361 job postings, or paste
+                        Leave blank to search all job postings, or paste
                         one posting to score your CV against that role alone.
                       </p>
                     </div>

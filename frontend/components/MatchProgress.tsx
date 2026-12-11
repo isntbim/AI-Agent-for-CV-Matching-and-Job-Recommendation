@@ -15,7 +15,7 @@ export const PIPELINE_STEPS: {
   },
   {
     key: 'retrieve',
-    label: 'Searching 361 jobs',
+    label: 'Searching all jobs',
     detail: 'Hybrid BGE-M3 dense vectors and BM25 lexical fusion (top 20)',
   },
   {

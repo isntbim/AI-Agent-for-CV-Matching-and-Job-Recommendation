@@ -117,9 +117,17 @@ const JobMatchCard: React.FC<JobMatchCardProps> = ({
             {verdictText}
           </p>
           <p className="text-[13px] text-muted tabular-nums">
-            {isPastedJob
-              ? 'Your pasted job.'
-              : `Job ${match.jd}, position ${match.retrieval_rank} in the search.`}
+            {isPastedJob ? (
+              'Your pasted job.'
+            ) : (
+              <>
+                Job ID{' '}
+                <span className="font-mono font-semibold text-ink rounded-[4px] border border-hairline px-1.5 py-px select-all">
+                  {match.jd}
+                </span>
+                , position {match.retrieval_rank} in the search.
+              </>
+            )}
           </p>
         </div>
         {/* two numbers, same weight: the match score ranks the jobs and sets the verdict; the requirements score is the

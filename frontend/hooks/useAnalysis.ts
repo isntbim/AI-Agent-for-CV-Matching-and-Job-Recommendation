@@ -110,7 +110,7 @@ export const useAnalysis = (): UseAnalysisReturn => {
         (jdCodePoints < 200 || jdCodePoints > 12000)
       ) {
         const msg =
-          'Paste between 200 and 12,000 characters for the job description, or leave it blank to search all 361 jobs.';
+          'Paste between 200 and 12,000 characters for the job description, or leave it blank to search all jobs.';
         setError(msg);
         toast.error(msg);
         return false;

@@ -50,7 +50,7 @@ const Footer: React.FC<FooterProps> = ({ hideClosingCta = false }) => {
               </span>
             </Link>
             <p className="text-[16px] text-muted max-w-[52ch] leading-relaxed">
-              Ranks 361 public job postings for your CV, or scores it against a
+              Ranks public job postings for your CV, or scores it against a
               job you paste, and shows the lines of your CV behind every score.
             </p>
           </div>

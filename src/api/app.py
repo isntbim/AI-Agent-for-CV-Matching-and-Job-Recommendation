@@ -229,7 +229,8 @@ FEEDBACK_DDL = """CREATE TABLE IF NOT EXISTS feedback (run_id INTEGER, jd TEXT, 
                   created TEXT, PRIMARY KEY (run_id, jd))"""
 JDS_DDL = """CREATE TABLE IF NOT EXISTS jds (id {id} PRIMARY KEY, created TEXT, title TEXT, text TEXT, weights TEXT,
              source_url TEXT, origin TEXT NOT NULL, text_key TEXT NOT NULL, seen_count INTEGER NOT NULL DEFAULT 1,
-             last_seen TEXT, same_as INTEGER)"""
+             last_seen TEXT, same_as INTEGER, hiring_from TEXT, hiring_until TEXT)"""
+JDS_WINDOW = ("hiring_from", "hiring_until")  # added after the first release: older databases get them by ALTER TABLE
 JDS_PASTED_IDX = "CREATE UNIQUE INDEX IF NOT EXISTS jds_pasted_key ON jds (text_key) WHERE origin = 'pasted'"
 
 
@@ -258,7 +259,8 @@ SCHEMA_READY: set[str] = set()  # create the tables once per database, not on ev
 
 def db():
     if dsn := os.environ.get("HISTORY_DSN"):
-        con, key, ddl = PgConnection(dsn), dsn, [RUNS_DDL.format(id="SERIAL"), FEEDBACK_DDL, JDS_DDL.format(id="SERIAL"), JDS_PASTED_IDX]
+        con, key, ddl = PgConnection(dsn), dsn, [RUNS_DDL.format(id="SERIAL"), FEEDBACK_DDL, JDS_DDL.format(id="SERIAL"), JDS_PASTED_IDX,
+                         *(f"ALTER TABLE jds ADD COLUMN IF NOT EXISTS {c} TEXT" for c in JDS_WINDOW)]
     else:
         path = Path(os.environ.get("HISTORY_DB", svc.ROOT / "output/service/history.sqlite"))
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -267,6 +269,11 @@ def db():
         with con:
             for statement in ddl:
                 con.execute(statement)
+            if not dsn:  # SQLite has no ADD COLUMN IF NOT EXISTS
+                have = {row[1] for row in con.execute("PRAGMA table_info(jds)")}
+                for col in JDS_WINDOW:
+                    if col not in have:
+                        con.execute(f"ALTER TABLE jds ADD COLUMN {col} TEXT")
         SCHEMA_READY.add(key)
     return con
 
@@ -442,7 +449,27 @@ def jd_fetch(url: str = Form(...)) -> dict:
         raise HTTPException(502, "Could not reach the page. Paste the JD text instead.") from exc
 
 
-class SavedJD(BaseModel):
+@app.get("/api/jobs/{jd}")
+def corpus_job(jd: str) -> dict:
+    """One searchable job by its ID (e.g. jd_017), so a recruiter can copy it into a saved job and change it."""
+    path = (STATE.get("paths") or {}).get(jd)  # only known IDs: the ID never becomes a file path by itself
+    if path is None:
+        raise HTTPException(404, f"No listed job with ID {jd}.")
+    text = (svc.ROOT / path).read_text(encoding="utf-8")
+    return {"id": jd, "title": jd_dedup.first_line_title(text).removeprefix("Title:").strip(), "text": text}  # files open with "Title: ..."
+
+
+class HiringWindow(BaseModel):
+    hiring_from: date | None = None   # optional hiring window; its end is the default "experience up to" date
+    hiring_until: date | None = None
+
+    def window(self) -> tuple[str | None, str | None]:
+        if self.hiring_from and self.hiring_until and self.hiring_from > self.hiring_until:
+            raise HTTPException(400, "Hiring must start on or before its end date.")
+        return tuple(d.isoformat() if d else None for d in (self.hiring_from, self.hiring_until))
+
+
+class SavedJD(HiringWindow):
     title: str = Field(..., min_length=1, max_length=200)
     text: str
     weights: dict[str, Any]
@@ -461,6 +488,7 @@ def create_jd(body: SavedJD) -> dict:
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     text = jd_check(body.text)
+    window = body.window()
     source_url = (body.source_url or "").strip() or None
     key = jd_dedup.text_key(text)
     now = datetime.now().isoformat(timespec="seconds")
@@ -476,9 +504,9 @@ def create_jd(body: SavedJD) -> dict:
                     {"message": "This looks like a job you already saved.", "matches": matches},
                 )
         jd_id = con.execute(
-            "INSERT INTO jds (created, title, text, weights, source_url, origin, text_key, seen_count, last_seen, same_as) "
-            "VALUES (?, ?, ?, ?, ?, 'recruiter', ?, 1, ?, NULL) RETURNING id",
-            (now, title, text, json.dumps(weights), source_url, key, now),
+            "INSERT INTO jds (created, title, text, weights, source_url, origin, text_key, seen_count, last_seen, same_as, "
+            "hiring_from, hiring_until) VALUES (?, ?, ?, ?, ?, 'recruiter', ?, 1, ?, NULL, ?, ?) RETURNING id",
+            (now, title, text, json.dumps(weights), source_url, key, now, *window),
         ).fetchone()[0]
         con.execute(
             "UPDATE jds SET same_as = ? WHERE origin = 'pasted' AND text_key = ? AND same_as IS NULL",
@@ -492,9 +520,11 @@ def list_jds() -> list[dict]:
     """Saved recruiter JDs, newest first (without full text)."""
     with closing(db()) as con:
         rows = con.execute(
-            "SELECT id, title, created, weights, source_url FROM jds WHERE origin = 'recruiter' ORDER BY id DESC"
+            "SELECT id, title, created, weights, source_url, hiring_from, hiring_until FROM jds "
+            "WHERE origin = 'recruiter' ORDER BY id DESC"
         ).fetchall()
-    return [{"id": i, "title": t, "created": c, "weights": json.loads(w), "source_url": u} for i, t, c, w, u in rows]
+    return [{"id": i, "title": t, "created": c, "weights": json.loads(w), "source_url": u, "hiring_from": f,
+             "hiring_until": e} for i, t, c, w, u, f, e in rows]
 
 
 @app.get("/api/jds/stats")
@@ -517,22 +547,25 @@ def jd_stats() -> dict:
 def get_jd(jd_id: int) -> dict:
     with closing(db()) as con:
         row = con.execute(
-            "SELECT id, title, created, text, weights, source_url FROM jds WHERE id = ? AND origin = 'recruiter'",
+            "SELECT id, title, created, text, weights, source_url, hiring_from, hiring_until FROM jds "
+            "WHERE id = ? AND origin = 'recruiter'",
             (jd_id,),
         ).fetchone()
     if row is None:
         raise HTTPException(404, "Job not found.")
-    return {"id": row[0], "title": row[1], "created": row[2], "text": row[3], "weights": json.loads(row[4]), "source_url": row[5]}
+    return {"id": row[0], "title": row[1], "created": row[2], "text": row[3], "weights": json.loads(row[4]),
+            "source_url": row[5], "hiring_from": row[6], "hiring_until": row[7]}
 
 
-class JDEdit(BaseModel):
+class JDEdit(HiringWindow):
     title: str = Field(..., min_length=1, max_length=200)
     weights: dict[str, Any]
+    text: str | None = None  # None keeps the saved text
 
 
 @app.put("/api/jds/{jd_id}")
 def edit_jd(jd_id: int, body: JDEdit) -> dict:
-    """Change a saved JD's title and weights only: its text (and so its duplicate key and links) stays fixed."""
+    """Change a saved JD: title, weights, hiring window and, when sent, its text."""
     title = body.title.strip()
     if not title:
         raise HTTPException(400, "Title is required.")
@@ -540,10 +573,20 @@ def edit_jd(jd_id: int, body: JDEdit) -> dict:
         weights = svc.normalize_weights(body.weights)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    window = body.window()
+    text = None if body.text is None else jd_check(body.text)  # validate before touching the database
     with closing(db()) as con, con:
-        if not con.execute("UPDATE jds SET title = ?, weights = ? WHERE id = ? AND origin = 'recruiter'",
-                           (title, json.dumps(weights), jd_id)).rowcount:
+        if not con.execute("UPDATE jds SET title = ?, weights = ?, hiring_from = ?, hiring_until = ? "
+                           "WHERE id = ? AND origin = 'recruiter'",
+                           (title, json.dumps(weights), *window, jd_id)).rowcount:
             raise HTTPException(404, "Job not found.")
+        if text is not None:
+            key = jd_dedup.text_key(text)
+            con.execute("UPDATE jds SET text = ?, text_key = ? WHERE id = ?", (text, key, jd_id))
+            # pasted copies of the old or the new text now point to the first saved job with that text
+            con.execute("UPDATE jds SET same_as = (SELECT r.id FROM jds r WHERE r.origin = 'recruiter' "
+                        "AND r.text_key = jds.text_key ORDER BY r.id LIMIT 1) WHERE origin = 'pasted' "
+                        "AND (same_as = ? OR text_key = ?)", (jd_id, key))
     return {"id": jd_id}
 
 

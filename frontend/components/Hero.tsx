@@ -45,7 +45,7 @@ const Hero: React.FC = () => {
             Find the jobs your CV fits, and see the lines that prove it.
           </h1>
           <p className="text-[17px] sm:text-[19px] leading-[1.6] text-body max-w-[54ch]">
-            Upload your CV and Matchly ranks 361 job postings collected from
+            Upload your CV and Matchly ranks job postings collected from
             CareerViet and ITviec, or scores it against a job you paste. Every
             score quotes the lines of your CV it is based on.
           </p>

@@ -134,7 +134,7 @@ details pre { margin: 8px 0 0; max-height: 360px; overflow: auto; white-space: p
       <strong>How it works</strong>
       <ol>
         <li>Our fine-tuned Qwen model extracts your skills, roles, experience and education.</li>
-        <li>Hybrid search picks 20 candidate jobs from 361 CareerViet postings.</li>
+        <li>Hybrid search picks 20 candidate jobs from the indexed postings.</li>
         <li>The ranking model orders them; each result explains its score skill by skill.</li>
       </ol>
     </div>
@@ -254,7 +254,7 @@ async function loadHistory() {
 }
 loadHistory();
 
-const STEPS = { extract: "Reading the CV", retrieve: "Searching 361 jobs", score: "Scoring each job", rank: "Ranking" };
+const STEPS = { extract: "Reading the CV", retrieve: "Searching jobs", score: "Scoring each job", rank: "Ranking" };
 
 $("form").addEventListener("submit", async ev => {
   ev.preventDefault();

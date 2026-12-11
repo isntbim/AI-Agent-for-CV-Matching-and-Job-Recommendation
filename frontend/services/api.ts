@@ -151,6 +151,8 @@ export interface SavedJdSummary {
   created: string;
   weights: Record<ScoreDimension, number>;
   source_url: string | null;
+  hiring_from: string | null;
+  hiring_until: string | null;
 }
 
 export interface SavedJd extends SavedJdSummary {
@@ -162,6 +164,8 @@ export interface SaveJdPayload {
   text: string;
   weights: Record<ScoreDimension, number>;
   source_url?: string | null;
+  hiring_from?: string | null;
+  hiring_until?: string | null;
 }
 
 export interface DuplicateJdMatch {
@@ -533,9 +537,27 @@ export async function getJd(jdId: number): Promise<SavedJd> {
   }
 }
 
+export interface ListedJob {
+  id: string;
+  title: string;
+  text: string;
+}
+
+/** One searchable job by its ID, accepting "jd_017", "JD_017" or just "17". */
+export async function getListedJob(rawId: string): Promise<ListedJob> {
+  const trimmed = rawId.trim().toLowerCase();
+  const id = /^\d+$/.test(trimmed) ? `jd_${trimmed.padStart(3, '0')}` : trimmed;
+  try {
+    const response = await api.get<ListedJob>(`/api/jobs/${encodeURIComponent(id)}`, { timeout: 10000 });
+    return response.data;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, `Could not load job ${id}.`));
+  }
+}
+
 export async function updateJd(
   jdId: number,
-  payload: { title: string; weights: Record<ScoreDimension, number> }
+  payload: Omit<SaveJdPayload, 'source_url'>
 ): Promise<{ id: number }> {
   try {
     const response = await api.put<{ id: number }>(`/api/jds/${jdId}`, payload, {

@@ -5,7 +5,7 @@ import WeightShareBar from '../WeightShareBar';
 import JdLinkField from '../JdLinkField';
 import JdTextField, { measureJdText } from '../JdTextField';
 import { DIMENSION_LABELS, useJobWeights, WeightMap } from '../../hooks/useJobWeights';
-import { DuplicateJdError, DuplicateJdMatch, SavedJdSummary, saveJd, SCORE_DIMENSIONS, ScoreDimension, updateJd } from '../../services/api';
+import { DuplicateJdError, DuplicateJdMatch, getJd, getListedJob, SavedJdSummary, saveJd, SCORE_DIMENSIONS, ScoreDimension, updateJd } from '../../services/api';
 
 interface PostJobFormProps {
   editRequest: { job: SavedJdSummary } | null;
@@ -20,35 +20,61 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
   const [linkStatusResetKey, setLinkStatusResetKey] = useState(0);
   const [jobTitle, setJobTitle] = useState('');
   const [jobText, setJobText] = useState('');
+  const [hiringFrom, setHiringFrom] = useState('');
+  const [hiringUntil, setHiringUntil] = useState('');
+  const [isLoadingText, setIsLoadingText] = useState(false);
+  const [listedId, setListedId] = useState('');
+  const [listedNote, setListedNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [isSavingJob, setIsSavingJob] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [duplicateMatches, setDuplicateMatches] = useState<DuplicateJdMatch[] | null>(null);
 
   const { weights, setWeights, weightTotal, rememberedNote, changeWeight, rememberWeights, resetWeights } = useJobWeights();
 
-  // editing a saved job: only its title and weights change; its text stays fixed
   const editingId = editRequest?.job.id ?? null;
 
   useEffect(() => {
     if (!editRequest) return;
     const { job } = editRequest;
+    let cancelled = false;
     setJobText('');
     setSourceUrl('');
     setLinkResetKey((k) => k + 1);
     setSaveError(null);
     setDuplicateMatches(null);
     setJobTitle(job.title);
+    setHiringFrom(job.hiring_from ?? '');
+    setHiringUntil(job.hiring_until ?? '');
     setWeights(
       Object.fromEntries(SCORE_DIMENSIONS.map((dim) => [dim, Math.round(job.weights[dim] * 100)])) as WeightMap
     );
+
+    const loadText = async () => {
+      setIsLoadingText(true);
+      try {
+        const full = await getJd(job.id);
+        if (!cancelled) setJobText(full.text);
+      } catch (err) {
+        if (!cancelled) setSaveError(err instanceof Error ? err.message : 'Failed to load the job text.');
+      } finally {
+        if (!cancelled) setIsLoadingText(false);
+      }
+    };
+    void loadText();
+    return () => {
+      cancelled = true;
+      setIsLoadingText(false); // a cancelled edit must not leave the form waiting for text
+    };
   }, [editRequest, setWeights]);
 
   const { normalized: normalizedJd, length: jdLength } = useMemo(() => measureJdText(jobText), [jobText]);
   const isJdValid = jdLength >= 200 && jdLength <= 12000;
 
+  const isWindowValid = !hiringFrom || !hiringUntil || hiringFrom <= hiringUntil;
+
   const canSaveJob =
-    jobTitle.trim().length > 0 && jobTitle.trim().length <= 200 &&
-    (editingId !== null || isJdValid) && weightTotal > 0 && !isSavingJob && !isFetchingLink;
+    jobTitle.trim().length > 0 && jobTitle.trim().length <= 200 && isJdValid && isWindowValid &&
+    weightTotal > 0 && !isSavingJob && !isFetchingLink && !isLoadingText;
 
   const handleWeightChange = (dim: ScoreDimension, value: number) => {
     changeWeight(dim, value);
@@ -63,10 +89,14 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
   const clearJobForm = () => {
     setJobTitle('');
     setJobText('');
+    setHiringFrom('');
+    setHiringUntil('');
     setSourceUrl('');
     setLinkResetKey((k) => k + 1);
     setSaveError(null);
     setDuplicateMatches(null);
+    setListedId('');
+    setListedNote(null);
     onEditDone();
   };
 
@@ -78,10 +108,15 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
       setSaveError('Enter a job title before saving.');
       return;
     }
+    if (!isJdValid) {
+      setSaveError('Job description must be between 200 and 12,000 characters.');
+      return;
+    }
+    const hiringWindow = { hiring_from: hiringFrom || null, hiring_until: hiringUntil || null };
     if (editingId !== null) {
       setIsSavingJob(true);
       try {
-        await updateJd(editingId, { title: trimmedTitle, weights });
+        await updateJd(editingId, { title: trimmedTitle, text: normalizedJd.trim(), weights, ...hiringWindow });
         await onSaved(editingId);
         clearJobForm();
         toast.success('Job updated.');
@@ -90,10 +125,6 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
       } finally {
         setIsSavingJob(false);
       }
-      return;
-    }
-    if (!isJdValid) {
-      setSaveError('Job description must be between 200 and 12,000 characters.');
       return;
     }
     if (weightTotal <= 0) {
@@ -106,7 +137,7 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
     if (force) setDuplicateMatches(null);
     try {
       const created = await saveJd(
-        { title: trimmedTitle, text: normalizedJd.trim(), weights, source_url: sourceUrl.trim() || null },
+        { title: trimmedTitle, text: normalizedJd.trim(), weights, source_url: sourceUrl.trim() || null, ...hiringWindow },
         force
       );
       await onSaved(created.id);
@@ -122,6 +153,26 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
       }
     } finally {
       setIsSavingJob(false);
+    }
+  };
+
+  // copy a listed job into this form: the recruiter changes the copy, the search index stays as evaluated
+  const handleLoadListed = async () => {
+    if (!listedId.trim() || isLoadingText) return;
+    setIsLoadingText(true);
+    setListedNote(null);
+    try {
+      const job = await getListedJob(listedId);
+      setJobTitle(job.title.slice(0, 200));
+      setJobText(job.text);
+      setSourceUrl('');
+      setLinkResetKey((k) => k + 1);
+      setDuplicateMatches(null);
+      setListedNote({ ok: true, text: `Loaded ${job.id}. Change it, then save it as your own job.` });
+    } catch (err) {
+      setListedNote({ ok: false, text: err instanceof Error ? err.message : 'Could not load that job.' });
+    } finally {
+      setIsLoadingText(false);
     }
   };
 
@@ -150,8 +201,52 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
       <form onSubmit={handleSaveJob} className="space-y-4" noValidate>
         {editingId !== null && (
           <p role="status" className="text-[13.5px] text-ink rounded-ctrl bg-accent-soft px-3 py-2">
-            Editing a saved job: you can change its title and weights. To change its text, delete it and save it again.
+            Editing a saved job. CVs you score after saving use the new version.
           </p>
+        )}
+
+        {/* Load a listed job by the ID shown on each match card */}
+        {editingId === null && (
+          <div className="space-y-1.5">
+            <label htmlFor="recruiter-listed-id" className="block text-[14px] font-medium text-ink">
+              Load a listed job by ID
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="recruiter-listed-id"
+                type="text"
+                value={listedId}
+                disabled={isSavingJob || isLoadingText}
+                onChange={(e) => setListedId(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleLoadListed();
+                  }
+                }}
+                placeholder="e.g. jd_017"
+                aria-describedby={listedNote ? 'recruiter-listed-note' : undefined}
+                className="field-input font-mono"
+              />
+              <button
+                type="button"
+                disabled={!listedId.trim() || isSavingJob || isLoadingText}
+                onClick={() => void handleLoadListed()}
+                className="btn-secondary shrink-0 px-4"
+              >
+                Load
+              </button>
+            </div>
+            {listedNote && (
+              <p
+                id="recruiter-listed-note"
+                role={listedNote.ok ? 'status' : 'alert'}
+                className={`text-[12.5px] leading-snug ${listedNote.ok ? 'text-muted' : 'text-bad'}`}
+              >
+                {listedNote.text}
+              </p>
+            )}
+          </div>
         )}
 
         {/* CareerViet Link Fetch */}
@@ -196,7 +291,9 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
         </div>
 
         {/* JD Textarea */}
-        {editingId === null && (
+        {isLoadingText ? (
+          <p className="text-[14px] text-muted">Loading the job description…</p>
+        ) : (
           <JdTextField
             idPrefix="recruiter-jd"
             label="Job description"
@@ -210,6 +307,28 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
             }}
           />
         )}
+
+        {/* Hiring window: its end date becomes the default "Experience up to" date when scoring CVs */}
+        <fieldset className="space-y-1.5">
+          <legend className="block text-[14px] font-medium text-ink">Hiring window (optional)</legend>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1 text-[13px] text-muted">
+              <span>From</span>
+              <input type="date" value={hiringFrom} max={hiringUntil || undefined} disabled={isSavingJob}
+                onChange={(e) => setHiringFrom(e.target.value)} className="field-input font-mono text-[15px]" />
+            </label>
+            <label className="space-y-1 text-[13px] text-muted">
+              <span>Until</span>
+              <input type="date" value={hiringUntil} min={hiringFrom || undefined} disabled={isSavingJob}
+                onChange={(e) => setHiringUntil(e.target.value)} className="field-input font-mono text-[15px]" />
+            </label>
+          </div>
+          <p className={`text-[12.5px] leading-snug ${isWindowValid ? 'text-muted' : 'text-bad font-medium'}`}>
+            {isWindowValid
+              ? 'Experience is counted up to the end date, so every CV for this job is measured to the same day.'
+              : 'The start date must be on or before the end date.'}
+          </p>
+        </fieldset>
 
         {/* 7 Dimension Weight Sliders */}
         <div className="space-y-3 pt-3 border-t border-hairline">
@@ -296,7 +415,7 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
         )}
 
         <button type="submit" disabled={!canSaveJob} className="btn-primary w-full">
-          {isSavingJob ? 'Saving…' : editingId !== null ? 'Update title and weights' : 'Save job'}
+          {isSavingJob ? 'Saving…' : editingId !== null ? 'Update job' : 'Save job'}
         </button>
         {editingId !== null && (
           <button type="button" onClick={clearJobForm} className="btn-secondary w-full">

@@ -6,7 +6,14 @@ import {
   SavedJdSummary,
   SCORE_DIMENSIONS,
   ScoreDimension,
+  todayIsoDate,
 } from '../../services/api';
+
+function formatWindow(from: string | null, until: string | null): string {
+  if (from && until) return `Hiring ${from} to ${until}`;
+  if (until) return `Hiring until ${until}`;
+  return from ? `Hiring from ${from}` : '';
+}
 
 function formatTimestamp(iso: string): string {
   if (!iso) return '';
@@ -87,6 +94,8 @@ const SavedJobsList: React.FC<SavedJobsListProps> = ({
         {jobs.map((jd) => {
           const isSelected = jd.id === selectedId;
           const topWeights = formatTopWeights(jd.weights);
+          const hiringWindow = formatWindow(jd.hiring_from, jd.hiring_until);
+          const closed = jd.hiring_until !== null && jd.hiring_until < todayIsoDate();
           return (
             <li
               key={jd.id}
@@ -116,12 +125,22 @@ const SavedJobsList: React.FC<SavedJobsListProps> = ({
                     Top weights: {topWeights}
                   </p>
                 )}
+                {hiringWindow && (
+                  <p className="text-[12.5px] text-muted mt-0.5 font-mono tabular-nums">
+                    {hiringWindow}
+                    {closed && (
+                      <span className="ml-2 rounded-[4px] border border-hairline px-1.5 py-px font-sans text-[11.5px] font-medium text-ink">
+                        Closed
+                      </span>
+                    )}
+                  </p>
+                )}
               </button>
               <button
                 type="button"
                 disabled={busy}
                 aria-label={`Edit ${jd.title}`}
-                title={`Edit title and weights of ${jd.title}`}
+                title={`Edit ${jd.title}`}
                 onClick={() => onEdit(jd)}
                 className="inline-flex items-center justify-center w-[40px] h-[40px] rounded-ctrl border border-transparent text-muted hover:text-ink hover:border-hairline hover:bg-surface transition-colors shrink-0 disabled:opacity-50"
               >

@@ -89,7 +89,7 @@ const JdTextField: React.FC<JdTextFieldProps> = ({
         <p id={validationId} className="text-[13px] text-pot leading-snug">
           Paste at least 200 characters ({200 - length} more needed)
           {optionalClearHint
-            ? ', or clear this field to search all 361 jobs.'
+            ? ', or clear this field to search all jobs.'
             : '.'}
         </p>
       )}

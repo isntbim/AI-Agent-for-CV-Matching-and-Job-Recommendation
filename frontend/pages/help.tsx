@@ -30,8 +30,8 @@ const QUICK_SPECS = [
   },
   {
     label: 'Corpus & ranker',
-    value: '361 jobs',
-    detail: 'Top 20 retrieved via BGE-M3 + BM25, reranked by hybrid_qwen_v1.',
+    value: 'Top 20',
+    detail: 'Retrieved from every indexed job via BGE-M3 + BM25, reranked by hybrid_qwen_v1.',
     highlight: true,
   },
 ];
@@ -66,7 +66,7 @@ const FAQS = [
     question:
       'What do “Matching unavailable · saved runs ok” or “API offline” in the header mean?',
     answer:
-      '“361 jobs · Qwen up” means both FastAPI and Ollama are ready for live CV matching. “Matching unavailable · saved runs ok” means FastAPI is reachable on port 8000 while Ollama is stopped: new and cached CVs cannot rank because Ranker.scores() requests fresh Qwen3-Embedding-4B vectors on every match, while previously saved runs in Recent runs remain available from the history database. “API offline” means the FastAPI server is not running.',
+      '“N jobs · Qwen up” (N is the number of indexed jobs) means both FastAPI and Ollama are ready for live CV matching. “Matching unavailable · saved runs ok” means FastAPI is reachable on port 8000 while Ollama is stopped: new and cached CVs cannot rank because Ranker.scores() requests fresh Qwen3-Embedding-4B vectors on every match, while previously saved runs in Recent runs remain available from the history database. “API offline” means the FastAPI server is not running.',
   },
 ];
 

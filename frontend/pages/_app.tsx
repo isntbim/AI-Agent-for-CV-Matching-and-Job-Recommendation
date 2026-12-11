@@ -37,7 +37,7 @@ export default function App({ Component, pageProps }: AppProps) {
         />
         <meta
           property="og:description"
-          content="Rank a PDF, DOCX, or TXT resume against 361 crawled job postings or a pasted job description, using Qwen2.5-7B extraction, seven rule weights, and literal quotes (about 14 GB of GPU memory in total)."
+          content="Rank a PDF, DOCX, or TXT resume against crawled job postings or a pasted job description, using Qwen2.5-7B extraction, seven rule weights, and literal quotes (about 14 GB of GPU memory in total)."
         />
         <meta property="og:image" content="/icon-512.png" />
         <meta name="twitter:card" content="summary" />

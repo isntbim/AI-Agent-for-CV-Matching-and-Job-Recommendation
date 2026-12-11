@@ -40,7 +40,7 @@ const STEPS = [
   },
   {
     title: 'It shortlists 20 jobs',
-    body: 'A search by meaning and by keyword narrows the 361 postings to the 20 closest to your CV. A job you paste skips this step.',
+    body: 'A search by meaning and by keyword narrows the postings to the 20 closest to your CV. A job you paste skips this step.',
   },
   {
     title: 'It scores each job',
@@ -55,7 +55,7 @@ const LIMITS = [
   },
   {
     title: 'Public job postings',
-    body: 'The 361 postings were collected from the public pages of CareerViet and ITviec. Matchly is not affiliated with either site.',
+    body: 'The postings were collected from the public pages of CareerViet and ITviec. Matchly is not affiliated with either site.',
   },
   {
     title: 'What it cannot check',
@@ -73,7 +73,7 @@ const HomePage: React.FC = () => (
       <title>Matchly: find the jobs your CV fits</title>
       <meta
         name="description"
-        content="Upload your CV and Matchly ranks 361 job postings collected from CareerViet and ITviec, or scores it against a job you paste, quoting the CV lines behind every score."
+        content="Upload your CV and Matchly ranks job postings collected from CareerViet and ITviec, or scores it against a job you paste, quoting the CV lines behind every score."
       />
     </Head>
 
