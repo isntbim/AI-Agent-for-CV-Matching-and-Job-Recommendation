@@ -551,6 +551,24 @@ export interface ListedJob {
   text: string;
 }
 
+export interface ListedJobHit {
+  id: string;
+  title: string;
+}
+
+/** Search the listed jobs by ID, title or words in the text; an empty query lists them all. */
+export async function searchListedJobs(query: string): Promise<{ total: number; jobs: ListedJobHit[] }> {
+  try {
+    const response = await api.get<{ total: number; jobs: ListedJobHit[] }>('/api/jobs', {
+      params: { q: query.trim(), limit: 400 },
+      timeout: 10000,
+    });
+    return response.data;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Could not search the listed jobs.'));
+  }
+}
+
 /** One searchable job by its ID, accepting "jd_017", "JD_017" or just "17". */
 export async function getListedJob(rawId: string): Promise<ListedJob> {
   const trimmed = rawId.trim().toLowerCase();

@@ -5,7 +5,7 @@ import WeightShareBar from '../WeightShareBar';
 import JdLinkField from '../JdLinkField';
 import JdTextField, { measureJdText } from '../JdTextField';
 import { DIMENSION_LABELS, useJobWeights, WeightMap } from '../../hooks/useJobWeights';
-import { DuplicateJdError, DuplicateJdMatch, getJd, getListedJob, SavedJdSummary, saveJd, SCORE_DIMENSIONS, ScoreDimension, todayIsoDate, updateJd } from '../../services/api';
+import { DuplicateJdError, DuplicateJdMatch, getJd, getListedJob, ListedJobHit, SavedJdSummary, searchListedJobs, saveJd, SCORE_DIMENSIONS, ScoreDimension, todayIsoDate, updateJd } from '../../services/api';
 
 interface PostJobFormProps {
   editRequest: { job: SavedJdSummary } | null;
@@ -26,6 +26,7 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
   const [isLoadingText, setIsLoadingText] = useState(false);
   const [listedId, setListedId] = useState('');
   const [listedNote, setListedNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [listedHits, setListedHits] = useState<{ total: number; jobs: ListedJobHit[] } | null>(null);
   const [isSavingJob, setIsSavingJob] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [duplicateMatches, setDuplicateMatches] = useState<DuplicateJdMatch[] | null>(null);
@@ -98,6 +99,7 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
     setDuplicateMatches(null);
     setListedId('');
     setListedNote(null);
+    setListedHits(null);
     onEditDone();
   };
 
@@ -157,18 +159,33 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
     }
   };
 
-  // copy a listed job into this form: the recruiter changes the copy, the search index stays as evaluated
-  const handleLoadListed = async () => {
-    if (!listedId.trim() || isLoadingText) return;
+  const handleSearchListed = async () => {
+    if (isLoadingText) return;
     setIsLoadingText(true);
     setListedNote(null);
     try {
-      const job = await getListedJob(listedId);
+      setListedHits(await searchListedJobs(listedId));
+    } catch (err) {
+      setListedHits(null);
+      setListedNote({ ok: false, text: err instanceof Error ? err.message : 'Could not search the listed jobs.' });
+    } finally {
+      setIsLoadingText(false);
+    }
+  };
+
+  // copy a listed job into this form: the recruiter changes the copy, the search index stays as evaluated
+  const handleLoadListed = async (id: string) => {
+    if (isLoadingText) return;
+    setIsLoadingText(true);
+    setListedNote(null);
+    try {
+      const job = await getListedJob(id);
       setJobTitle(job.title.slice(0, 200));
       setJobText(job.text);
       setSourceUrl('');
       setLinkResetKey((k) => k + 1);
       setDuplicateMatches(null);
+      setListedHits(null);
       setListedNote({ ok: true, text: `Loaded ${job.id}. Change it, then save it as your own job.` });
     } catch (err) {
       setListedNote({ ok: false, text: err instanceof Error ? err.message : 'Could not load that job.' });
@@ -206,38 +223,64 @@ const PostJobForm: React.FC<PostJobFormProps> = ({ editRequest, onEditDone, onSa
           </p>
         )}
 
-        {/* Load a listed job by the ID shown on each match card */}
+        {/* Search the listed jobs (title, skill or the ID shown on a match card), then load one to edit */}
         {editingId === null && (
           <div className="space-y-1.5">
             <label htmlFor="recruiter-listed-id" className="block text-[14px] font-medium text-ink">
-              Load a listed job by ID
+              Find a listed job
             </label>
             <div className="flex gap-2">
               <input
                 id="recruiter-listed-id"
-                type="text"
+                type="search"
                 value={listedId}
                 disabled={isSavingJob || isLoadingText}
                 onChange={(e) => setListedId(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    void handleLoadListed();
+                    void handleSearchListed();
                   }
                 }}
-                placeholder="e.g. jd_017"
+                placeholder="Title, skill or ID, e.g. accountant or jd_017"
                 aria-describedby={listedNote ? 'recruiter-listed-note' : undefined}
-                className="field-input font-mono"
+                className="field-input"
               />
               <button
                 type="button"
-                disabled={!listedId.trim() || isSavingJob || isLoadingText}
-                onClick={() => void handleLoadListed()}
+                disabled={isSavingJob || isLoadingText}
+                onClick={() => void handleSearchListed()}
                 className="btn-secondary shrink-0 px-4"
               >
-                Load
+                Search
               </button>
             </div>
+            {listedHits && (
+              <div className="space-y-1">
+                <p role="status" className="text-[12.5px] text-muted">
+                  {listedHits.total === 0
+                    ? 'No listed job matches. Try fewer or other words.'
+                    : `${listedHits.total} listed job${listedHits.total === 1 ? '' : 's'}${listedId.trim() ? ' match' : ''}. Pick one to load it.`}
+                </p>
+                {listedHits.jobs.length > 0 && (
+                  <ul className="max-h-64 overflow-y-auto rounded-ctrl border border-hairline divide-y divide-hairline">
+                    {listedHits.jobs.map((job) => (
+                      <li key={job.id}>
+                        <button
+                          type="button"
+                          disabled={isSavingJob || isLoadingText}
+                          onClick={() => void handleLoadListed(job.id)}
+                          className="w-full text-left px-3 py-2 text-[13.5px] text-ink hover:bg-accent-soft focus-visible:bg-accent-soft disabled:opacity-60"
+                        >
+                          <span className="font-mono text-muted mr-2">{job.id}</span>
+                          {job.title}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             {listedNote && (
               <p
                 id="recruiter-listed-note"

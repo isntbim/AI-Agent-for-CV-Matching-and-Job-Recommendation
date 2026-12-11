@@ -38,7 +38,9 @@ def client(monkeypatch, tmp_path, history):
     monkeypatch.setattr(svc, "corpus_ranker", lambda: "RANKER")
     monkeypatch.setattr(svc, "_retrieval_index", lambda: None)  # start-up loads: the real index is git-ignored data
     monkeypatch.setattr(svc, "_llm", lambda: None)
-    monkeypatch.setattr(svc, "_jd_paths", lambda: {"jd_001": "jd_001.txt"})
+    monkeypatch.setattr(svc, "_jd_paths", lambda: {"jd_001": "jd_001.txt", "jd_002": "jd_002.txt"})
+    monkeypatch.setattr(svc, "corpus_ids", lambda: ["jd_001", "jd_002"])
+    (tmp_path / "jd_002.txt").write_text("job_title:\nAccountant\n\nNeeds Python for reports.", encoding="utf-8")
 
     def fake_match(text, as_of, top, pool, ranker, on_step=None, on_token=None, jd_text=None, weights=None,
                    include_closed=True):
@@ -580,6 +582,25 @@ def test_listed_job_title_drops_the_file_label(client):
     assert client.get("/api/jobs/jd_001").json()["title"] == "Backend Developer"
     (svc.ROOT / "jd_001.txt").write_text("job_title:\nAccounting Specialist\n\ncompany_name:\nKK", encoding="utf-8")
     assert client.get("/api/jobs/jd_001").json()["title"] == "Accounting Specialist"  # CareerViet layout
+
+
+def test_search_listed_jobs(client):
+    def ids(q):
+        return [j["id"] for j in client.get("/api/jobs", params={"q": q}).json()["jobs"]]
+    assert ids("") == ["jd_001", "jd_002"]  # empty query: all, by ID
+    assert ids("python") == ["jd_001", "jd_002"]  # text hits only, by ID
+    assert ids("PYTHON django") == ["jd_001"]  # every word must appear, any case
+    assert ids("python accountant") == ["jd_002"]
+    assert ids("jd_002") == ["jd_002"]
+    assert ids("nurse") == []
+    got = client.get("/api/jobs", params={"q": "reports"}).json()
+    assert got == {"total": 1, "jobs": [{"id": "jd_002", "title": "Accountant"}]}
+
+
+def test_search_puts_title_hits_first(client):
+    (svc.ROOT / "jd_001.txt").write_text("Title: Data Analyst\nWorks with the accountant team.", encoding="utf-8")
+    assert [j["id"] for j in client.get("/api/jobs", params={"q": "accountant"}).json()["jobs"]] == ["jd_002", "jd_001"]
+    assert client.get("/api/jobs", params={"limit": 1}).json()["total"] == 2
 
 
 def test_match_can_leave_out_closed_jobs(client):

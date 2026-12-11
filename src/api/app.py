@@ -19,7 +19,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from prometheus_client import REGISTRY, Counter, Gauge, Histogram, make_asgi_app
 from prometheus_client.core import GaugeMetricFamily
@@ -42,6 +42,7 @@ LOCK = threading.Lock()  # shortcut: one match at a time (one GPU); a queue with
 async def lifespan(app: FastAPI):
     STATE["ranker"] = svc.corpus_ranker()  # bge-m3 + TF-IDF over the corpus, loaded once (~20 s on CPU)
     STATE["paths"] = svc._jd_paths()
+    STATE["listed"] = svc.corpus_ids()  # the 361 jobs a CV is matched against (the manifest also has training JDs)
     svc._retrieval_index(), svc._llm()  # bge-m3 index and extractor tokenizer: load now, not on the first request
     yield
 
@@ -453,6 +454,29 @@ def jd_fetch(url: str = Form(...)) -> dict:
         raise HTTPException(502, "Could not reach the page. Paste the JD text instead.") from exc
 
 
+def listed_title(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()] or [""]
+    # ITviec files open with "Title: ...", CareerViet files with a "job_title:" line and the title on the next line
+    title = lines[1] if lines[0] == "job_title:" and len(lines) > 1 else lines[0].removeprefix("Title:").strip()
+    return title[:200]
+
+
+@app.get("/api/jobs")
+def search_jobs(q: str = "", limit: int = Query(20, ge=1, le=400)) -> dict:
+    """Search the listed jobs by ID, title or any words in the text (all words must appear); title hits come first.
+    An empty query lists them all by ID."""
+    paths, words, hits = STATE.get("paths") or {}, q.lower().split(), []
+    # shortcut: reads the 361 small files per search (a few ms); cache them if the corpus grows to thousands
+    for jd in STATE.get("listed") or []:
+        text = (svc.ROOT / paths[jd]).read_text(encoding="utf-8")
+        title = listed_title(text)
+        head = f"{jd} {title}".lower()
+        if all(w in head or w in text.lower() for w in words):
+            hits.append((not all(w in head for w in words), jd, title))
+    hits.sort()
+    return {"total": len(hits), "jobs": [{"id": jd, "title": title} for _, jd, title in hits[:limit]]}
+
+
 @app.get("/api/jobs/{jd}")
 def corpus_job(jd: str) -> dict:
     """One searchable job by its ID (e.g. jd_017), so a recruiter can copy it into a saved job and change it."""
@@ -460,10 +484,7 @@ def corpus_job(jd: str) -> dict:
     if path is None:
         raise HTTPException(404, f"No listed job with ID {jd}.")
     text = (svc.ROOT / path).read_text(encoding="utf-8")
-    lines = [line.strip() for line in text.splitlines() if line.strip()] or [""]
-    # ITviec files open with "Title: ...", CareerViet files with a "job_title:" line and the title on the next line
-    title = lines[1] if lines[0] == "job_title:" and len(lines) > 1 else lines[0].removeprefix("Title:").strip()
-    return {"id": jd, "title": title[:200], "text": text}
+    return {"id": jd, "title": listed_title(text), "text": text}
 
 
 class HiringWindow(BaseModel):
